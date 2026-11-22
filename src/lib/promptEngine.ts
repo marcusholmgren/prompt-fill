@@ -10,6 +10,7 @@ export interface PersistedState {
   template: string;
   syntaxMode: SyntaxMode;
   values: Record<string, string>;
+  activeFileName?: string | null;
 }
 
 export const STORAGE_KEY = 'promptfill_workspace_v1';
@@ -27,8 +28,32 @@ export const DEFAULT_VALUES: Record<string, string> = {
 export const DEFAULT_SYNTAX_MODE: SyntaxMode = 'jinja2';
 
 const PYTHON_REGEX = /\{([a-zA-Z0-9_]+)\}/g;
+const STANDALONE_PYTHON_REGEX = /(?<!\{)\{([a-zA-Z0-9_]+)\}(?!\})/g;
 const JINJA2_REGEX = /\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g;
 const MULTILINE_NAME_REGEX = /(snippet|code|context|text|body|content)/i;
+const SUPPORTED_TEMPLATE_FILE_REGEX = /\.(txt|md|markdown)$/i;
+
+export function isSupportedTemplateFile(file: File): boolean {
+  return SUPPORTED_TEMPLATE_FILE_REGEX.test(file.name);
+}
+
+/**
+ * Inspect template text to auto-detect whether it uses Jinja2 {{var}} or Python {var} placeholders.
+ * Returns null if no placeholders are found.
+ */
+export function detectSyntaxMode(template: string): SyntaxMode | null {
+  const jinjaMatches = Array.from(template.matchAll(new RegExp(JINJA2_REGEX.source, 'g')));
+  const stripped = template.replace(new RegExp(JINJA2_REGEX.source, 'g'), '');
+  const pythonMatches = Array.from(stripped.matchAll(new RegExp(STANDALONE_PYTHON_REGEX.source, 'g')));
+
+  if (jinjaMatches.length === 0 && pythonMatches.length === 0) {
+    return null;
+  }
+  if (jinjaMatches.length >= pythonMatches.length) {
+    return 'jinja2';
+  }
+  return 'python';
+}
 
 export function getSyntaxRegex(mode: SyntaxMode): RegExp {
   const source = mode === 'python' ? PYTHON_REGEX.source : JINJA2_REGEX.source;
@@ -117,6 +142,7 @@ export function loadPersistedState(): PersistedState {
         template: DEFAULT_TEMPLATE,
         syntaxMode: DEFAULT_SYNTAX_MODE,
         values: { ...DEFAULT_VALUES },
+        activeFileName: null,
       };
     }
     const parsed = JSON.parse(raw) as Partial<PersistedState>;
@@ -130,12 +156,17 @@ export function loadPersistedState(): PersistedState {
         parsed.values && typeof parsed.values === 'object' && !Array.isArray(parsed.values)
           ? { ...parsed.values }
           : { ...DEFAULT_VALUES },
+      activeFileName:
+        typeof parsed.activeFileName === 'string' && parsed.activeFileName.length > 0
+          ? parsed.activeFileName
+          : null,
     };
   } catch {
     return {
       template: DEFAULT_TEMPLATE,
       syntaxMode: DEFAULT_SYNTAX_MODE,
       values: { ...DEFAULT_VALUES },
+      activeFileName: null,
     };
   }
 }

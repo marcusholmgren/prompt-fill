@@ -1,11 +1,19 @@
 <script lang="ts">
-  import type { SyntaxMode, TemplateSegment } from '../promptEngine';
+  import { onDestroy } from 'svelte';
+  import {
+    isSupportedTemplateFile,
+    type SyntaxMode,
+    type TemplateSegment,
+  } from '../promptEngine';
 
   interface Props {
     template: string;
     syntaxMode: SyntaxMode;
     segments: TemplateSegment[];
     variableCount: number;
+    activeFileName: string | null;
+    onLoadFile: (content: string, fileName: string) => void;
+    onClearFileBadge: () => void;
   }
 
   let {
@@ -13,30 +21,206 @@
     syntaxMode,
     segments,
     variableCount,
+    activeFileName,
+    onLoadFile,
+    onClearFileBadge,
   }: Props = $props();
+
+  let isDragging = $state(false);
+  let dragCounter = 0;
+  let fileError = $state<string | null>(null);
+  let errorFocused = false;
+  let errorTimer: ReturnType<typeof setTimeout> | undefined;
+  let fileInputEl: HTMLInputElement | undefined;
 
   let lineNumbers = $derived.by(() => {
     const count = Math.max(1, template.split('\n').length);
     return Array.from({ length: count }, (_, i) => String(i + 1).padStart(2, '0'));
   });
+
+  onDestroy(() => {
+    if (errorTimer) clearTimeout(errorTimer);
+  });
+
+  function scheduleErrorDismiss() {
+    if (errorTimer) clearTimeout(errorTimer);
+    if (errorFocused || !fileError) return;
+    errorTimer = setTimeout(() => {
+      if (!errorFocused) {
+        fileError = null;
+      }
+    }, 3000);
+  }
+
+  function showUnsupportedError() {
+    fileError = 'Unsupported file type. Please drop a .txt or .md file.';
+    scheduleErrorDismiss();
+  }
+
+  function dismissError() {
+    fileError = null;
+    errorFocused = false;
+    if (errorTimer) clearTimeout(errorTimer);
+  }
+
+  async function processFile(file: File) {
+    if (!isSupportedTemplateFile(file)) {
+      showUnsupportedError();
+      return;
+    }
+
+    dismissError();
+    try {
+      const content = await file.text();
+      onLoadFile(content, file.name);
+    } catch {
+      fileError = 'Unable to read the selected file.';
+      scheduleErrorDismiss();
+    }
+  }
+
+  function hasDraggedFiles(e: DragEvent): boolean {
+    return e.dataTransfer?.types?.includes('Files') ?? false;
+  }
+
+  function handleDragEnter(e: DragEvent) {
+    if (!hasDraggedFiles(e)) return;
+    e.preventDefault();
+    dragCounter += 1;
+    isDragging = true;
+  }
+
+  function handleDragOver(e: DragEvent) {
+    if (!hasDraggedFiles(e)) return;
+    e.preventDefault();
+    if (e.dataTransfer) {
+      e.dataTransfer.dropEffect = 'copy';
+    }
+  }
+
+  function handleDragLeave(e: DragEvent) {
+    if (!hasDraggedFiles(e)) return;
+    e.preventDefault();
+    dragCounter = Math.max(0, dragCounter - 1);
+    if (dragCounter === 0) {
+      isDragging = false;
+    }
+  }
+
+  async function handleDrop(e: DragEvent) {
+    e.preventDefault();
+    dragCounter = 0;
+    isDragging = false;
+    const file = e.dataTransfer?.files?.[0];
+    if (file) {
+      await processFile(file);
+    }
+  }
+
+  async function handleFileInputChange(e: Event) {
+    const input = e.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (file) {
+      await processFile(file);
+    }
+  }
+
+  function handleTemplateInput() {
+    if (activeFileName && template.trim().length === 0) {
+      onClearFileBadge();
+    }
+  }
 </script>
 
-<section class="flex-1 flex flex-col bg-surface-container-lowest rounded-xl overflow-hidden shadow-sm min-h-0">
+<section
+  aria-label="Prompt template"
+  ondragenter={handleDragEnter}
+  ondragover={handleDragOver}
+  ondragleave={handleDragLeave}
+  ondrop={handleDrop}
+  class="relative flex-1 flex flex-col bg-surface-container-lowest rounded-xl overflow-hidden shadow-sm min-h-0"
+>
   <!-- Header -->
-  <div class="px-4 py-3 bg-surface-container-low flex items-center justify-between select-none shrink-0">
-    <div class="flex items-center gap-2">
-      <span class="material-symbols-outlined text-[15px] text-on-surface-variant">terminal</span>
-      <h2 class="font-mono text-code-sm font-semibold tracking-wider text-secondary uppercase m-0">
+  <div class="px-4 py-3 bg-surface-container-low flex items-center justify-between gap-2 select-none shrink-0 flex-wrap">
+    <div class="flex items-center gap-2 min-w-0">
+      <span class="material-symbols-outlined text-[15px] text-on-surface-variant shrink-0">terminal</span>
+      <h2 class="font-mono text-code-sm font-semibold tracking-wider text-secondary uppercase m-0 shrink-0">
         Prompt Template
       </h2>
+      {#if activeFileName}
+        <span
+          class="inline-flex items-center gap-1 bg-primary-fixed text-primary font-mono text-code-sm font-medium pl-2 pr-1 py-0.5 rounded-full max-w-[12rem] sm:max-w-[16rem]"
+          title={activeFileName}
+        >
+          <span class="material-symbols-outlined text-[13px] shrink-0" aria-hidden="true">description</span>
+          <span class="truncate">{activeFileName}</span>
+          <button
+            type="button"
+            onclick={onClearFileBadge}
+            aria-label="Dismiss active file badge"
+            class="p-0.5 rounded-full hover:bg-primary/15 text-primary transition-colors cursor-pointer flex items-center justify-center shrink-0"
+          >
+            <span class="material-symbols-outlined text-[13px]">close</span>
+          </button>
+        </span>
+      {/if}
     </div>
-    <div class="flex items-center gap-1.5 font-mono text-code-sm text-on-surface-variant bg-surface-container-lowest px-2 py-0.5 rounded shadow-sm">
-      <span>Syntax:</span>
-      <span class="text-primary font-medium">
-        {syntaxMode === 'jinja2' ? '{{variable}}' : '{variable}'}
-      </span>
+    <div class="flex items-center gap-2 shrink-0">
+      <button
+        type="button"
+        onclick={() => fileInputEl?.click()}
+        class="inline-flex items-center gap-1 text-label-sm font-medium text-on-surface-variant hover:text-primary hover:bg-surface-container px-2 py-1 rounded-md transition-colors cursor-pointer"
+        title="Load template from .txt or .md file"
+      >
+        <span class="material-symbols-outlined text-[15px]" aria-hidden="true">folder_open</span>
+        <span>Load File</span>
+      </button>
+      <input
+        bind:this={fileInputEl}
+        type="file"
+        accept=".txt,.md,.markdown,text/plain,text/markdown"
+        onchange={handleFileInputChange}
+        class="hidden"
+        aria-hidden="true"
+        tabindex="-1"
+      />
+      <div class="flex items-center gap-1.5 font-mono text-code-sm text-on-surface-variant bg-surface-container-lowest px-2 py-0.5 rounded shadow-sm">
+        <span>Syntax:</span>
+        <span class="text-primary font-medium">
+          {syntaxMode === 'jinja2' ? '{{variable}}' : '{variable}'}
+        </span>
+      </div>
     </div>
   </div>
+
+  {#if fileError}
+    <div
+      role="alert"
+      onfocusin={() => {
+        errorFocused = true;
+        if (errorTimer) clearTimeout(errorTimer);
+      }}
+      onfocusout={() => {
+        errorFocused = false;
+        scheduleErrorDismiss();
+      }}
+      class="mx-4 mt-3 px-3 py-2 rounded-lg bg-error-container text-on-error-container text-body-sm flex items-center justify-between gap-2 shrink-0 shadow-xs"
+    >
+      <div class="flex items-center gap-2 min-w-0">
+        <span class="material-symbols-outlined text-[16px] shrink-0" aria-hidden="true">error</span>
+        <span>{fileError}</span>
+      </div>
+      <button
+        type="button"
+        onclick={dismissError}
+        aria-label="Dismiss error"
+        class="p-0.5 rounded hover:bg-on-error-container/10 text-on-error-container cursor-pointer flex items-center justify-center shrink-0"
+      >
+        <span class="material-symbols-outlined text-[15px]">close</span>
+      </button>
+    </div>
+  {/if}
 
   <!-- Editor Workspace Canvas -->
   <div class="p-4 flex-1 overflow-y-auto bg-surface-container-lowest">
@@ -61,6 +245,7 @@
 
         <textarea
           bind:value={template}
+          oninput={handleTemplateInput}
           aria-label="Prompt template editor"
           spellcheck={false}
           autocorrect="off"
@@ -71,6 +256,21 @@
       </div>
     </div>
   </div>
+
+  <!-- Drag-and-Drop Overlay -->
+  {#if isDragging}
+    <div
+      aria-hidden="true"
+      class="pointer-events-none absolute inset-0 z-20 bg-indigo-600/12 backdrop-blur-[2px] border-2 border-dashed border-primary-container rounded-xl flex flex-col items-center justify-center gap-2.5 p-6"
+    >
+      <div class="w-12 h-12 rounded-xl bg-surface-container-lowest shadow-md flex items-center justify-center text-primary-container">
+        <span class="material-symbols-outlined text-[26px]">upload_file</span>
+      </div>
+      <p class="text-body-md font-semibold text-primary bg-surface-container-lowest/95 px-3.5 py-1.5 rounded-lg shadow-sm">
+        Drop .txt or .md template file here
+      </p>
+    </div>
+  {/if}
 
   <!-- Editor Micro-Footer -->
   <div class="px-4 py-2 bg-surface-container-low flex items-center justify-between text-on-surface-variant font-mono text-code-sm shrink-0">

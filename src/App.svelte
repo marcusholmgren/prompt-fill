@@ -9,6 +9,7 @@
     DEFAULT_SYNTAX_MODE,
     DEFAULT_TEMPLATE,
     DEFAULT_VALUES,
+    detectSyntaxMode,
     extractVariables,
     loadPersistedState,
     parseTemplateSegments,
@@ -21,6 +22,7 @@
   let template = $state(initial.template);
   let syntaxMode = $state<SyntaxMode>(initial.syntaxMode);
   let values = $state<Record<string, string>>(initial.values);
+  let activeFileName = $state<string | null>(initial.activeFileName ?? null);
   let activeSection = $state<NavSection>('workspace');
   let mobileNavOpen = $state(false);
 
@@ -39,14 +41,26 @@
     variables.filter((name) => !(values[name] && values[name].trim().length > 0)).length
   );
 
-  // Persist to localStorage whenever template, syntaxMode, or values change
+  // Persist to localStorage whenever template, syntaxMode, values, or activeFileName change
   $effect(() => {
     savePersistedState({
       template,
       syntaxMode,
       values,
+      activeFileName,
     });
   });
+
+  function handleLoadTemplateFile(content: string, fileName: string) {
+    template = content;
+    activeFileName = fileName;
+    const detected = detectSyntaxMode(content);
+    if (detected && detected !== syntaxMode) {
+      syntaxMode = detected;
+    }
+    previousValuesSnapshot = null;
+    if (undoTimer) clearTimeout(undoTimer);
+  }
 
   function handleUpdateValue(name: string, val: string) {
     values = { ...values, [name]: val };
@@ -57,6 +71,7 @@
   }
 
   function handleClearValues() {
+    activeFileName = null;
     const hasAnyValue = Object.values(values).some((v) => v && v.trim().length > 0);
     if (!hasAnyValue) return;
 
@@ -144,6 +159,7 @@
     template = item.template;
     syntaxMode = item.mode;
     values = { ...item.sampleValues };
+    activeFileName = null;
     previousValuesSnapshot = null;
     activeSection = 'workspace';
   }
@@ -152,6 +168,7 @@
     template = DEFAULT_TEMPLATE;
     syntaxMode = DEFAULT_SYNTAX_MODE;
     values = { ...DEFAULT_VALUES };
+    activeFileName = null;
     previousValuesSnapshot = null;
     activeSection = 'workspace';
   }
@@ -199,6 +216,9 @@
               {syntaxMode}
               {segments}
               variableCount={variables.length}
+              {activeFileName}
+              onLoadFile={handleLoadTemplateFile}
+              onClearFileBadge={() => (activeFileName = null)}
             />
             <VariablesForm
               {variables}
