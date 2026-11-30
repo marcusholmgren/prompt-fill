@@ -1,8 +1,11 @@
 <script lang="ts">
-  import { isMultilineVariable } from '../template';
+  import Icon from './Icon.svelte';
+  import { isMultilineVariable, type VariableRole } from '../template';
 
   interface Props {
     variables: string[];
+    /** How each variable is used; missing entries are treated as plain values. */
+    variableRoles?: Record<string, VariableRole>;
     values: Record<string, string>;
     onUpdateValue: (name: string, value: string) => void;
     onReset: () => void;
@@ -12,6 +15,7 @@
 
   let {
     variables,
+    variableRoles = {},
     values,
     onUpdateValue,
     onReset,
@@ -19,7 +23,8 @@
     canUndoReset,
   }: Props = $props();
 
-  function getPlaceholder(name: string, multiline: boolean): string {
+  function getPlaceholder(name: string, multiline: boolean, role: VariableRole): string {
+    if (role === 'iterable') return 'One item per line, or comma-separated...';
     if (name === 'role') return 'Enter role definition...';
     if (name === 'language') return 'e.g. Python, Go, Rust, TypeScript...';
     if (name === 'output_format') return 'e.g. Markdown table with CVE severity...';
@@ -32,7 +37,7 @@
   <!-- Header -->
   <div class="px-4 py-3 bg-surface-container-low flex items-center justify-between select-none shrink-0">
     <div class="flex items-center gap-2">
-      <span class="material-symbols-outlined text-[16px] text-on-surface-variant" aria-hidden="true">tune</span>
+      <Icon name="tune" class="text-[16px] text-on-surface-variant" />
       <h2 class="font-mono text-code-sm font-semibold tracking-wider text-secondary uppercase m-0">
         Variables
       </h2>
@@ -69,9 +74,7 @@
   >
     {#if variables.length === 0}
       <div class="h-full flex flex-col items-center justify-center text-center py-8 text-secondary">
-        <span class="material-symbols-outlined text-[28px] text-outline-variant mb-2" aria-hidden="true">
-          data_object
-        </span>
+        <Icon name="data_object" class="text-[28px] text-outline-variant mb-2" />
         <p class="text-body-sm font-medium text-on-surface-variant">No variables detected</p>
         <p class="text-label-sm text-secondary mt-1 max-w-xs">
           Add placeholders in your template above to generate input fields automatically.
@@ -81,8 +84,30 @@
       {#each variables as name (name)}
         {@const val = values[name] ?? ''}
         {@const isFilled = val.trim().length > 0}
-        {@const multiline = isMultilineVariable(name)}
+        {@const role = variableRoles[name] ?? 'value'}
+        {@const isCondition = role === 'condition'}
+        {@const multiline = role === 'iterable' || isMultilineVariable(name)}
         {@const fieldId = `var-${name}`}
+        {#if isCondition}
+          <!-- Only tested by {% if %}: empty is a valid "off" state, never "missing" -->
+          <div class="flex items-center justify-between gap-2">
+            <label for={fieldId} class="flex items-center gap-2 cursor-pointer">
+              <input
+                id={fieldId}
+                name={name}
+                type="checkbox"
+                checked={isFilled}
+                onchange={(e) => onUpdateValue(name, e.currentTarget.checked ? 'true' : '')}
+                class="w-4 h-4 accent-primary-container cursor-pointer"
+              />
+              <span class="font-mono text-code-sm px-2 py-0.5 rounded font-medium bg-surface-container text-on-surface-variant">
+                {name}
+              </span>
+              <span class="font-mono text-code-sm text-secondary">Condition</span>
+            </label>
+            <span class="text-label-sm text-secondary">{isFilled ? 'On' : 'Off'}</span>
+          </div>
+        {:else}
         <div class="flex flex-col gap-1.5">
           <div class="flex items-center justify-between gap-2">
             <label for={fieldId} class="flex items-center gap-2 cursor-pointer">
@@ -98,7 +123,7 @@
                   ? 'text-secondary'
                   : 'text-tertiary-container font-medium'}"
               >
-                {multiline ? 'Multi-line' : isFilled ? 'string' : 'Required'}
+                {role === 'iterable' ? 'List' : multiline ? 'Multi-line' : isFilled ? 'string' : 'Required'}
               </span>
             </label>
 
@@ -106,7 +131,7 @@
               <span class="text-label-sm text-secondary">Ready</span>
             {:else}
               <span class="text-label-sm text-tertiary font-medium flex items-center gap-1">
-                <span class="material-symbols-outlined text-[13px]" aria-hidden="true">warning</span>
+                <Icon name="warning" class="text-[13px]" />
                 Missing
               </span>
             {/if}
@@ -119,7 +144,7 @@
               rows={3}
               value={val}
               oninput={(e) => onUpdateValue(name, e.currentTarget.value)}
-              placeholder={getPlaceholder(name, true)}
+              placeholder={getPlaceholder(name, true, role)}
               spellcheck={false}
               class="auto-grow-textarea font-mono text-code-sm text-on-surface bg-surface-container-lowest border border-outline-variant/40 rounded-lg px-3 py-2 shadow-sm transition-colors focus:bg-surface-container-low focus:border-primary-container"
             ></textarea>
@@ -130,11 +155,12 @@
               type="text"
               value={val}
               oninput={(e) => onUpdateValue(name, e.currentTarget.value)}
-              placeholder={getPlaceholder(name, false)}
+              placeholder={getPlaceholder(name, false, role)}
               class="w-full font-sans text-body-md text-on-surface bg-surface-container-lowest border border-outline-variant/40 rounded-lg px-3 py-1.5 shadow-sm transition-colors focus:bg-surface-container-low focus:border-primary-container"
             />
           {/if}
         </div>
+        {/if}
       {/each}
     {/if}
   </form>

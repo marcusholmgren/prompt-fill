@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from './Icon.svelte';
   import type { RenderedSegment, TemplateError } from '../template';
 
   interface Props {
@@ -8,6 +9,8 @@
     missingCount: number;
     syntaxError: TemplateError | null;
     copied: boolean;
+    /** True while the template has a syntax error (preview is stale). */
+    copyDisabled?: boolean;
     onCopy: () => void;
   }
 
@@ -18,6 +21,7 @@
     missingCount,
     syntaxError,
     copied,
+    copyDisabled = false,
     onCopy,
   }: Props = $props();
 </script>
@@ -26,13 +30,13 @@
   <!-- Header -->
   <div class="px-5 py-3 bg-surface-container-low flex items-center justify-between select-none shrink-0 gap-2 flex-wrap">
     <div class="flex items-center gap-2.5">
-      <span class="material-symbols-outlined text-[18px] text-primary" aria-hidden="true">preview</span>
+      <Icon name="preview" class="text-[18px] text-primary" />
       <h2 class="font-mono text-code-sm font-semibold tracking-wider text-secondary uppercase m-0">
         Compiled Output
       </h2>
       {#if syntaxError}
         <span class="inline-flex items-center gap-1.5 bg-tertiary-fixed px-2 py-0.5 rounded text-on-tertiary-fixed font-mono text-code-sm">
-          <span class="material-symbols-outlined text-[13px]" aria-hidden="true">pause_circle</span>
+          <Icon name="pause_circle" class="text-[13px]" />
           Last Valid Preview (Line {syntaxError.line})
         </span>
       {:else}
@@ -72,7 +76,7 @@
               ? 'px-2.5 py-1 rounded-md inline-flex items-center gap-1.5'
               : 'px-2 py-0.5 rounded-full inline-flex items-center gap-1'} shadow-sm font-mono text-code-sm align-baseline"
           >
-            <span class="material-symbols-outlined text-[12px]" aria-hidden="true">warning</span>
+            <Icon name="warning" class="text-[12px]" />
             {seg.text}
           </span>
         {/if}
@@ -86,9 +90,9 @@
         class="mt-8 bg-tertiary-fixed/30 text-on-tertiary-fixed rounded-lg p-3 pr-36 flex items-center justify-between gap-3"
       >
         <div class="flex items-center gap-2">
-          <span class="material-symbols-outlined text-tertiary text-[18px] shrink-0" aria-hidden="true">info</span>
+          <Icon name="info" class="text-tertiary text-[18px] shrink-0" />
           <span class="font-sans text-body-sm text-on-surface">
-            {missingCount} {missingCount === 1 ? 'variable still requires a value' : 'variables still require values'} before this prompt is complete.
+            {missingCount} {missingCount === 1 ? 'placeholder is still unresolved' : 'placeholders are still unresolved'} before this prompt is complete.
           </span>
         </div>
         <span class="font-mono text-code-sm font-semibold text-tertiary uppercase shrink-0 hidden sm:inline">
@@ -103,11 +107,11 @@
     <button
       type="button"
       onclick={onCopy}
-      class="bg-primary hover:bg-primary-container text-on-primary text-label-md font-medium px-4 py-2 rounded-lg shadow-md flex items-center gap-2 cursor-pointer transition-all active:scale-95"
+      disabled={copyDisabled}
+      title={copyDisabled ? 'Fix the template syntax error before copying' : undefined}
+      class="bg-primary hover:bg-primary-container text-on-primary text-label-md font-medium px-4 py-2 rounded-lg shadow-md flex items-center gap-2 cursor-pointer transition-all active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-primary disabled:active:scale-100"
     >
-      <span class="material-symbols-outlined text-[16px]" aria-hidden="true">
-        {copied ? 'check' : 'content_copy'}
-      </span>
+      <Icon name={copied ? 'check' : 'content_copy'} class="text-[16px]" />
       <span>{copied ? 'Copied!' : 'Copy Prompt'}</span>
     </button>
   </div>

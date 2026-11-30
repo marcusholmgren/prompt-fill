@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from './Icon.svelte';
   import { onDestroy } from 'svelte';
   import { isSupportedTemplateFile, type SyntaxMode } from '../promptEngine';
   import type { EditorSegment, TemplateError } from '../template';
@@ -10,6 +11,8 @@
     variableCount: number;
     activeFileName: string | null;
     syntaxError: TemplateError | null;
+    /** True when the last localStorage write failed. */
+    saveFailed?: boolean;
     onLoadFile: (content: string, fileName: string) => void;
     onClearFileBadge: () => void;
     onSaveToLibrary: () => void;
@@ -22,6 +25,7 @@
     variableCount,
     activeFileName,
     syntaxError,
+    saveFailed = false,
     onLoadFile,
     onClearFileBadge,
     onSaveToLibrary,
@@ -148,7 +152,7 @@
   <!-- Header -->
   <div class="px-4 py-3 bg-surface-container-low flex items-center justify-between gap-2 select-none shrink-0 flex-wrap">
     <div class="flex items-center gap-2 min-w-0">
-      <span class="material-symbols-outlined text-[15px] text-on-surface-variant shrink-0" aria-hidden="true">terminal</span>
+      <Icon name="terminal" class="text-[15px] text-on-surface-variant shrink-0" />
       <h2 class="font-mono text-code-sm font-semibold tracking-wider text-secondary uppercase m-0 shrink-0">
         Prompt Template
       </h2>
@@ -157,7 +161,7 @@
           class="inline-flex items-center gap-1 bg-primary-fixed text-primary font-mono text-code-sm font-medium pl-2 pr-1 py-0.5 rounded-full max-w-[12rem] sm:max-w-[16rem]"
           title={activeFileName}
         >
-          <span class="material-symbols-outlined text-[13px] shrink-0" aria-hidden="true">description</span>
+          <Icon name="description" class="text-[13px] shrink-0" />
           <span class="truncate">{activeFileName}</span>
           <button
             type="button"
@@ -165,7 +169,7 @@
             aria-label="Dismiss active file badge"
             class="p-0.5 rounded-full hover:bg-primary/15 text-primary transition-colors cursor-pointer flex items-center justify-center shrink-0"
           >
-            <span class="material-symbols-outlined text-[13px]">close</span>
+            <Icon name="close" class="text-[13px]" />
           </button>
         </span>
       {/if}
@@ -177,7 +181,7 @@
         class="inline-flex items-center gap-1 text-label-sm font-medium text-primary bg-primary-fixed/60 hover:bg-primary-fixed px-2.5 py-1 rounded-md transition-colors cursor-pointer"
         title="Save current template to Prompt Library"
       >
-        <span class="material-symbols-outlined text-[15px]" aria-hidden="true">bookmark_add</span>
+        <Icon name="bookmark_add" class="text-[15px]" />
         <span>Save to Library</span>
       </button>
       <button
@@ -186,7 +190,7 @@
         class="inline-flex items-center gap-1 text-label-sm font-medium text-on-surface-variant hover:text-primary hover:bg-surface-container px-2 py-1 rounded-md transition-colors cursor-pointer"
         title="Load template from .txt or .md file"
       >
-        <span class="material-symbols-outlined text-[15px]" aria-hidden="true">folder_open</span>
+        <Icon name="folder_open" class="text-[15px]" />
         <span>Load File</span>
       </button>
       <input
@@ -221,7 +225,7 @@
       class="mx-4 mt-3 px-3 py-2 rounded-lg bg-error-container text-on-error-container text-body-sm flex items-center justify-between gap-2 shrink-0 shadow-xs"
     >
       <div class="flex items-center gap-2 min-w-0">
-        <span class="material-symbols-outlined text-[16px] shrink-0" aria-hidden="true">error</span>
+        <Icon name="error" class="text-[16px] shrink-0" />
         <span>{fileError}</span>
       </div>
       <button
@@ -230,7 +234,7 @@
         aria-label="Dismiss error"
         class="p-0.5 rounded hover:bg-on-error-container/10 text-on-error-container cursor-pointer flex items-center justify-center shrink-0"
       >
-        <span class="material-symbols-outlined text-[15px]">close</span>
+        <Icon name="close" class="text-[15px]" />
       </button>
     </div>
   {/if}
@@ -240,7 +244,7 @@
       role="alert"
       class="mx-4 mt-3 px-3 py-2 rounded-lg bg-error-container text-on-error-container text-body-sm flex items-center gap-2 shrink-0"
     >
-      <span class="material-symbols-outlined text-[16px] shrink-0" aria-hidden="true">error</span>
+      <Icon name="error" class="text-[16px] shrink-0" />
       <span class="font-mono text-code-sm">
         <strong>Line {syntaxError.line}:</strong> {syntaxError.message}
       </span>
@@ -248,7 +252,7 @@
   {/if}
 
   <!-- Editor Workspace Canvas -->
-  <div class="p-4 flex-1 overflow-y-auto bg-surface-container-lowest">
+  <div class="p-4 flex-1 overflow-auto bg-surface-container-lowest">
     <div class="flex items-start gap-3 min-h-full">
       <!-- Line numbers -->
       <div
@@ -263,8 +267,11 @@
         {/each}
       </div>
 
-      <!-- Synchronized Highlighted Backdrop + Native Textarea -->
-      <div class="relative flex-1 min-w-0 min-h-full">
+      <!-- Synchronized Highlighted Backdrop + Native Textarea.
+           Lines never soft-wrap; the wrapper grows to the longest line (basis auto,
+           no shrink) and the canvas scrolls horizontally, so each logical line is
+           exactly one visual row and the line numbers stay aligned. -->
+      <div class="relative grow shrink-0 basis-auto min-h-full">
         <pre
           aria-hidden="true"
           class="template-editor-layer m-0 p-0 text-on-surface pointer-events-none select-none min-h-[8rem]"
@@ -291,7 +298,7 @@
       class="pointer-events-none absolute inset-0 z-20 bg-indigo-600/12 backdrop-blur-[2px] border-2 border-dashed border-primary-container rounded-xl flex flex-col items-center justify-center gap-2.5 p-6"
     >
       <div class="w-12 h-12 rounded-xl bg-surface-container-lowest shadow-md flex items-center justify-center text-primary-container">
-        <span class="material-symbols-outlined text-[26px]">upload_file</span>
+        <Icon name="upload_file" class="text-[26px]" />
       </div>
       <p class="text-body-md font-semibold text-primary bg-surface-container-lowest/95 px-3.5 py-1.5 rounded-lg shadow-sm">
         Drop .txt or .md template file here
@@ -311,6 +318,13 @@
       <span class="text-outline-variant">·</span>
       <span>{syntaxMode === 'jinja2' ? 'Jinja2 syntax' : 'Python f-string'}</span>
     </div>
-    <span class="text-secondary hidden sm:inline">Auto-saved</span>
+    {#if saveFailed}
+      <span class="text-error font-semibold flex items-center gap-1" role="status">
+        <Icon name="warning" class="text-[13px]" />
+        Not saved
+      </span>
+    {:else}
+      <span class="text-secondary hidden sm:inline">Auto-saved</span>
+    {/if}
   </div>
 </section>

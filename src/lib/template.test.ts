@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { compileTemplate, detectVariables, renderTemplate } from './template';
+import {
+  collectMissing,
+  compileTemplate,
+  detectSyntaxMode,
+  detectVariables,
+  renderCompiledSegments,
+  renderTemplate,
+} from './template';
 
 describe('template.ts', () => {
   describe('variable detection', () => {
@@ -13,9 +20,9 @@ describe('template.ts', () => {
       expect(vars).toEqual(['user', 'env']);
     });
 
-    it('detects variables used in conditionals and dotted paths by root name', () => {
+    it('detects variables used in conditionals and keeps external dotted paths whole', () => {
       const vars = detectVariables('{% if include_notes %}Note: {{ user.name }}{% endif %}');
-      expect(vars).toEqual(['include_notes', 'user']);
+      expect(vars).toEqual(['include_notes', 'user.name']);
     });
   });
 
@@ -95,6 +102,96 @@ describe('template.ts', () => {
       if (!result.ok) {
         expect(result.error.line).toBe(2);
       }
+    });
+  });
+
+  describe('dotted paths (form values are flat strings)', () => {
+    it('fills an external dotted path from the flat key the form stores', () => {
+      expect(renderTemplate('Hi {{ user.name }}', { 'user.name': 'Ann' })).toBe('Hi Ann');
+    });
+
+    it('still resolves nested objects for programmatic callers', () => {
+      expect(renderTemplate('Hi {{ user.name }}', { user: { name: 'Ann' } })).toBe('Hi Ann');
+    });
+
+    it('keeps the placeholder visible when the path cannot be resolved', () => {
+      expect(renderTemplate('Hi {{ user.name }}', { user: 'Ann' })).toBe('Hi {{ user.name }}');
+    });
+
+    it('uses flat dotted keys for conditions and iterables too', () => {
+      const tpl = '{% if opts.verbose %}V{% endif %}{% for f in cfg.files %}[{{ f }}]{% endfor %}';
+      expect(renderTemplate(tpl, { 'opts.verbose': 'true', 'cfg.files': 'a,b' })).toBe('V[a][b]');
+    });
+
+    it('marks attribute access on plain-string loop items as missing instead of rendering nothing', () => {
+      const compiled = compileTemplate('{% for f in files %}[{{ f.name }}]{% endfor %}');
+      expect(compiled.ok).toBe(true);
+      if (!compiled.ok) return;
+      const segments = renderCompiledSegments(compiled, { files: 'a,b' });
+      expect(segments.map((s) => s.text).join('')).toBe('[{{ f.name }}][{{ f.name }}]');
+      expect(collectMissing(segments)).toEqual(['f.name']);
+    });
+
+    it('rejects prototype keys in flat dotted lookups', () => {
+      expect(renderTemplate('{{ a.__proto__ }}', { 'a.__proto__': 'x' })).toBe('{{ a.__proto__ }}');
+    });
+  });
+
+  describe('stray closing delimiters (Jinja2 treats them as text)', () => {
+    it('accepts JSON containing "}}" in a Jinja2 template', () => {
+      const tpl = 'Return {"a": {"b": 1}} for {{ x }}';
+      const result = compileTemplate(tpl);
+      expect(result.ok).toBe(true);
+      expect(renderTemplate(tpl, { x: 'me' })).toBe('Return {"a": {"b": 1}} for me');
+    });
+
+    it('accepts a stray "%}" as text', () => {
+      expect(renderTemplate('100%} done {{ x }}', { x: '!' })).toBe('100%} done !');
+    });
+
+    it('still reports a genuinely unclosed "{{"', () => {
+      expect(compileTemplate('{"a": 1} {{ x').ok).toBe(false);
+    });
+  });
+
+  describe('variable roles', () => {
+    it('classifies variables as value, iterable or condition', () => {
+      const result = compileTemplate(
+        '{% if urgent %}!{% endif %}{% for t in tasks %}{{ t }}{% endfor %}{{ owner }}{% if owner %}{% endif %}'
+      );
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.variableRoles).toEqual({ urgent: 'condition', tasks: 'iterable', owner: 'value' });
+    });
+
+    it('never reports a condition-only variable as missing', () => {
+      const result = compileTemplate('{% if notes %}Notes{% endif %}Done');
+      if (!result.ok) throw new Error('expected ok');
+      expect(collectMissing(renderCompiledSegments(result, {}))).toEqual([]);
+    });
+  });
+
+  describe('detectSyntaxMode', () => {
+    it('detects Jinja2 and Python placeholders', () => {
+      expect(detectSyntaxMode('Hello {{ name }}')).toBe('jinja2');
+      expect(detectSyntaxMode('Hello {name} from {place}')).toBe('python');
+    });
+
+    it('detects Jinja2 from block tags even without {{ }} variables', () => {
+      expect(detectSyntaxMode('{% for f in files %}{{ f.path }}{% endfor %}')).toBe('jinja2');
+      expect(detectSyntaxMode('{% if x %}yes{% endif %}')).toBe('jinja2');
+    });
+
+    it('detects Python when {{ }} is used to escape JSON braces', () => {
+      expect(detectSyntaxMode('Reply as {{"answer": "..."}} about {topic}')).toBe('python');
+    });
+
+    it('returns null for ambiguous templates instead of guessing', () => {
+      expect(detectSyntaxMode('Emit {{name}} literally. Topic: {topic}')).toBeNull();
+    });
+
+    it('returns null when there are no placeholders', () => {
+      expect(detectSyntaxMode('Plain text with {"json": true}')).toBeNull();
     });
   });
 });

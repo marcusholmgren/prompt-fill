@@ -1,7 +1,9 @@
 import { DEFAULT_TEMPLATE } from './promptEngine';
+import { detectSyntaxMode, type SyntaxMode } from './template';
 
 export const DB_NAME = 'promptfill';
-export const DB_VERSION = 1;
+/** v2: every prompt record stores its `syntaxMode`. */
+export const DB_VERSION = 2;
 export const PROMPTS_STORE = 'prompts';
 export const META_STORE = 'meta';
 export const MAX_TITLE_LENGTH = 120;
@@ -14,6 +16,7 @@ export interface PromptRecord {
   createdAt: string;
   updatedAt: string;
   isExample: boolean;
+  syntaxMode: SyntaxMode;
 }
 
 export interface PromptExportPayload {
@@ -32,27 +35,64 @@ export interface PromptInput {
   body: string;
   tags: string[];
   isExample?: boolean;
+  /** Defaults to the detected syntax, then Jinja2. */
+  syntaxMode?: SyntaxMode;
 }
 
-export const EXAMPLE_PROMPTS: Array<{ title: string; body: string; tags: string[] }> = [
+export interface PromptUpdate {
+  title: string;
+  body: string;
+  tags: string[];
+  syntaxMode?: SyntaxMode;
+}
+
+export interface ImportResult {
+  /** Records whose id was not in the library yet. */
+  imported: number;
+  /** Existing records replaced because the archive copy was newer. */
+  updated: number;
+  /** Existing records kept because the local copy was the same age or newer. */
+  skipped: number;
+  prompts: PromptRecord[];
+}
+
+export const EXAMPLE_PROMPTS: Array<{ title: string; body: string; tags: string[]; syntaxMode: SyntaxMode }> = [
   {
     title: 'Security Code Review',
     body: DEFAULT_TEMPLATE,
     tags: ['security', 'code-review', 'jinja2'],
+    syntaxMode: 'jinja2',
   },
   {
     title: 'Pull Request Summarizer',
     body: 'Summarize the following {repo_name} pull request for {audience}.\n\nContext:\n{context}\n\nDiff:\n{code_diff}',
     tags: ['git', 'pr', 'python'],
+    syntaxMode: 'python',
   },
   {
     title: 'SQL Query Optimizer',
     body: 'You are a {{db_engine}} performance expert. Analyze this query and explain how to optimize it for {{workload_type}}.\n\nQuery:\n{{sql_code}}',
     tags: ['sql', 'database', 'performance'],
+    syntaxMode: 'jinja2',
   },
 ];
 
 let dbPromise: Promise<IDBDatabase> | null = null;
+
+function isSyntaxMode(value: unknown): value is SyntaxMode {
+  return value === 'python' || value === 'jinja2';
+}
+
+function resolveSyntaxMode(explicit: unknown, body: string, fallback: SyntaxMode = 'jinja2'): SyntaxMode {
+  return isSyntaxMode(explicit) ? explicit : detectSyntaxMode(body) ?? fallback;
+}
+
+/** Normalize an arbitrary date string to ISO-8601, or return null if it is not a date. */
+function normalizeDate(value: unknown): string | null {
+  if (typeof value !== 'string' || !value.trim()) return null;
+  const ms = Date.parse(value);
+  return Number.isNaN(ms) ? null : new Date(ms).toISOString();
+}
 
 function isIndexedDBAvailable(): boolean {
   return typeof indexedDB !== 'undefined';
@@ -125,9 +165,11 @@ export function openDatabase(): Promise<IDBDatabase> {
   if (dbPromise) return dbPromise;
 
   dbPromise = new Promise((resolve, reject) => {
+    let settled = false;
     const req = indexedDB.open(DB_NAME, DB_VERSION);
-    req.onupgradeneeded = () => {
+    req.onupgradeneeded = (event) => {
       const db = req.result;
+      const tx = req.transaction!;
       if (!db.objectStoreNames.contains(PROMPTS_STORE)) {
         const promptsStore = db.createObjectStore(PROMPTS_STORE, { keyPath: 'id' });
         promptsStore.createIndex('updatedAt', 'updatedAt', { unique: false });
@@ -136,9 +178,37 @@ export function openDatabase(): Promise<IDBDatabase> {
       if (!db.objectStoreNames.contains(META_STORE)) {
         db.createObjectStore(META_STORE, { keyPath: 'key' });
       }
+      if (event.oldVersion >= 1 && event.oldVersion < 2) {
+        // v1 -> v2: backfill syntaxMode from the body for existing records
+        const cursorReq = tx.objectStore(PROMPTS_STORE).openCursor();
+        cursorReq.onsuccess = () => {
+          const cursor = cursorReq.result;
+          if (!cursor) return;
+          const rec = cursor.value as PromptRecord;
+          if (!isSyntaxMode(rec.syntaxMode)) {
+            cursor.update({ ...rec, syntaxMode: resolveSyntaxMode(undefined, rec.body) });
+          }
+          cursor.continue();
+        };
+      }
+      tx.objectStore(META_STORE).put({ key: 'schemaVersion', value: DB_VERSION });
+    };
+    req.onblocked = () => {
+      // Another tab still holds an older version open. Fail loudly instead of
+      // leaving the library stuck on "Loading..." forever.
+      if (settled) return;
+      settled = true;
+      dbPromise = null;
+      reject(new Error('PromptFill was updated. Close other PromptFill tabs, then reload this page.'));
     };
     req.onsuccess = () => {
       const db = req.result;
+      if (settled) {
+        // Opened after we already reported "blocked"; the user will reload.
+        db.close();
+        return;
+      }
+      settled = true;
       db.onversionchange = () => {
         db.close();
         dbPromise = null;
@@ -146,6 +216,8 @@ export function openDatabase(): Promise<IDBDatabase> {
       resolve(db);
     };
     req.onerror = () => {
+      if (settled) return;
+      settled = true;
       dbPromise = null;
       reject(req.error ?? new Error('Failed to open IndexedDB'));
     };
@@ -170,7 +242,22 @@ export async function resetDatabaseConnection(): Promise<void> {
 }
 
 /**
- * Request persistent storage from the browser when available.
+ * Report whether storage is already persistent, without prompting the user.
+ */
+export async function isStoragePersisted(): Promise<boolean> {
+  if (typeof navigator === 'undefined' || !navigator.storage?.persisted) {
+    return false;
+  }
+  try {
+    return await navigator.storage.persisted();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Request persistent storage from the browser when available. Firefox shows a
+ * permission prompt for this, so only call it in response to a user action.
  */
 export async function requestPersistentStorage(): Promise<boolean> {
   if (typeof navigator === 'undefined' || !navigator.storage?.persist) {
@@ -211,6 +298,7 @@ export async function seedExamplesIfNeeded(): Promise<boolean> {
       createdAt: iso,
       updatedAt: iso,
       isExample: true,
+      syntaxMode: example.syntaxMode,
     };
     promptsStore.put(record);
   });
@@ -273,6 +361,7 @@ export async function createPrompt(input: PromptInput): Promise<PromptRecord> {
     createdAt: now,
     updatedAt: now,
     isExample: input.isExample ?? false,
+    syntaxMode: resolveSyntaxMode(input.syntaxMode, input.body),
   };
 
   const tx = db.transaction(PROMPTS_STORE, 'readwrite');
@@ -281,10 +370,7 @@ export async function createPrompt(input: PromptInput): Promise<PromptRecord> {
   return record;
 }
 
-export async function updatePrompt(
-  id: string,
-  updates: { title: string; body: string; tags: string[] }
-): Promise<PromptRecord> {
+export async function updatePrompt(id: string, updates: PromptUpdate): Promise<PromptRecord> {
   const validationError = validatePromptInput(updates);
   if (validationError) {
     throw new Error(validationError);
@@ -302,6 +388,9 @@ export async function updatePrompt(
     title: updates.title.trim().slice(0, MAX_TITLE_LENGTH),
     body: updates.body,
     tags: normalizeTags(updates.tags),
+    syntaxMode: isSyntaxMode(updates.syntaxMode)
+      ? updates.syntaxMode
+      : resolveSyntaxMode(existing.syntaxMode, updates.body),
     updatedAt: new Date().toISOString(),
   };
   store.put(updated);
@@ -329,6 +418,7 @@ export async function duplicatePrompt(id: string): Promise<PromptRecord> {
     createdAt: now,
     updatedAt: now,
     isExample: false,
+    syntaxMode: resolveSyntaxMode(existing.syntaxMode, existing.body),
   };
   store.put(copy);
   await transactionDone(tx);
@@ -358,7 +448,14 @@ export async function exportAllPrompts(): Promise<PromptExportPayload> {
   };
 }
 
-export async function importPrompts(raw: unknown): Promise<{ imported: number; prompts: PromptRecord[] }> {
+/**
+ * Merge prompts from an export archive.
+ *
+ * Records are matched by id. A record that already exists is only replaced when the
+ * archive copy has a strictly newer `updatedAt`, so re-importing an old backup never
+ * clobbers newer local edits.
+ */
+export async function importPrompts(raw: unknown, fallbackMode: SyntaxMode = 'jinja2'): Promise<ImportResult> {
   if (!raw || typeof raw !== 'object') {
     throw new Error('Invalid JSON archive: expected an object.');
   }
@@ -368,42 +465,65 @@ export async function importPrompts(raw: unknown): Promise<{ imported: number; p
   }
 
   const now = new Date().toISOString();
-  const validRecords: PromptRecord[] = [];
+  const incoming = new Map<string, PromptRecord>();
 
   for (const item of obj.prompts) {
     if (!item || typeof item !== 'object') continue;
-    const rec = item as Partial<PromptRecord>;
+    const rec = item as Partial<Record<keyof PromptRecord, unknown>>;
     if (typeof rec.title !== 'string' || typeof rec.body !== 'string') continue;
     const title = rec.title.trim().slice(0, MAX_TITLE_LENGTH);
     if (!title || !rec.body.trim()) continue;
 
-    validRecords.push({
+    const createdAt = normalizeDate(rec.createdAt) ?? now;
+    const record: PromptRecord = {
       id: typeof rec.id === 'string' && rec.id.trim().length > 0 ? rec.id.trim() : generateId(),
       title,
       body: rec.body,
       tags: Array.isArray(rec.tags)
         ? normalizeTags(rec.tags.filter((t): t is string => typeof t === 'string'))
         : [],
-      createdAt: typeof rec.createdAt === 'string' && rec.createdAt ? rec.createdAt : now,
-      updatedAt: typeof rec.updatedAt === 'string' && rec.updatedAt ? rec.updatedAt : now,
+      createdAt,
+      updatedAt: normalizeDate(rec.updatedAt) ?? createdAt,
       isExample: Boolean(rec.isExample),
-    });
+      syntaxMode: resolveSyntaxMode(rec.syntaxMode, rec.body, fallbackMode),
+    };
+
+    // Duplicate ids inside one archive: keep the newest copy
+    const prior = incoming.get(record.id);
+    if (!prior || record.updatedAt > prior.updatedAt) {
+      incoming.set(record.id, record);
+    }
   }
 
-  if (validRecords.length === 0) {
+  if (incoming.size === 0) {
     throw new Error('No valid prompts found in the archive.');
   }
 
   const db = await openDatabase();
   const tx = db.transaction(PROMPTS_STORE, 'readwrite');
   const store = tx.objectStore(PROMPTS_STORE);
-  for (const rec of validRecords) {
-    store.put(rec);
+  const existingRecords = await requestToPromise<PromptRecord[]>(store.getAll());
+  const existingById = new Map(existingRecords.map((r) => [r.id, r]));
+
+  let imported = 0;
+  let updated = 0;
+  let skipped = 0;
+  for (const rec of incoming.values()) {
+    const existing = existingById.get(rec.id);
+    if (!existing) {
+      imported += 1;
+      store.put(rec);
+    } else if (rec.updatedAt > (normalizeDate(existing.updatedAt) ?? '')) {
+      updated += 1;
+      store.put(rec);
+    } else {
+      skipped += 1;
+    }
   }
   await transactionDone(tx);
 
   const allPrompts = await listPrompts();
-  return { imported: validRecords.length, prompts: allPrompts };
+  return { imported, updated, skipped, prompts: allPrompts };
 }
 
 /**

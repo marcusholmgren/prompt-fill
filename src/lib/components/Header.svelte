@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from './Icon.svelte';
   import type { SyntaxMode } from '../promptEngine';
 
   interface Props {
@@ -8,6 +9,8 @@
     onUndoClear: () => void;
     canUndoClear: boolean;
     onCopy: () => void;
+    /** True while the template has a syntax error (preview is stale). */
+    copyDisabled?: boolean;
     copied: boolean;
     onToggleMobileNav?: () => void;
   }
@@ -19,6 +22,7 @@
     onUndoClear,
     canUndoClear,
     onCopy,
+    copyDisabled = false,
     copied,
     onToggleMobileNav,
   }: Props = $props();
@@ -35,7 +39,7 @@
         class="lg:hidden p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-low"
         aria-label="Toggle navigation"
       >
-        <span class="material-symbols-outlined text-[20px]">menu</span>
+        <Icon name="menu" class="text-[20px]" />
       </button>
     {/if}
     <div class="flex items-center gap-2.5">
@@ -94,7 +98,7 @@
         onclick={onUndoClear}
         class="text-label-md font-medium text-primary bg-primary-fixed/70 hover:bg-primary-fixed px-3 py-1.5 rounded-lg transition-colors cursor-pointer flex items-center gap-1"
       >
-        <span class="material-symbols-outlined text-[15px]">undo</span>
+        <Icon name="undo" class="text-[15px]" />
         <span>Undo Clear</span>
       </button>
     {:else}
@@ -110,11 +114,11 @@
     <button
       type="button"
       onclick={onCopy}
-      class="text-label-md font-medium bg-primary-container hover:bg-primary text-on-primary px-3.5 py-1.5 rounded-lg flex items-center gap-1.5 shadow-[0_1px_2px_rgba(0,0,0,0.05)] transition-colors cursor-pointer active:scale-[0.98]"
+      disabled={copyDisabled}
+      title={copyDisabled ? 'Fix the template syntax error before copying' : undefined}
+      class="text-label-md font-medium bg-primary-container hover:bg-primary text-on-primary px-3.5 py-1.5 rounded-lg flex items-center gap-1.5 shadow-[0_1px_2px_rgba(0,0,0,0.05)] transition-colors cursor-pointer active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-primary-container"
     >
-      <span class="material-symbols-outlined text-[16px]">
-        {copied ? 'check' : 'content_copy'}
-      </span>
+      <Icon name={copied ? 'check' : 'content_copy'} class="text-[16px]" />
       <span class="hidden sm:inline">{copied ? 'Copied!' : 'Copy Compiled Prompt'}</span>
       <span class="sm:hidden">{copied ? 'Copied!' : 'Copy'}</span>
     </button>
@@ -124,7 +128,7 @@
       title="Local Workspace"
       aria-hidden="true"
     >
-      <span class="material-symbols-outlined text-on-primary text-[18px]">person</span>
+      <Icon name="person" class="text-on-primary text-[18px]" />
     </div>
   </div>
 </header>

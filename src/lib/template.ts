@@ -28,11 +28,25 @@ type AstNode =
   | { type: 'for'; itemName: string; iterablePath: string[]; body: AstNode[]; elseBody: AstNode[]; line: number; column: number }
   | { type: 'if'; negated: boolean; condPath: string[]; thenBody: AstNode[]; elseBody: AstNode[]; line: number; column: number };
 
+/**
+ * How an external variable is used by the template:
+ * - `value`: interpolated into the output (`{{ name }}`)
+ * - `iterable`: looped over (`{% for x in name %}`); entered as a comma/newline list
+ * - `condition`: only tested by `{% if %}`; empty is a valid (false) state
+ */
+export type VariableRole = 'value' | 'iterable' | 'condition';
+
 export interface CompileSuccess {
   ok: true;
   mode: SyntaxMode;
   ast: AstNode[];
+  /**
+   * External variable keys in order of first appearance. Dotted paths that are not
+   * rooted in a loop variable are kept whole (`user.name`), because form values are
+   * flat strings keyed by the full path.
+   */
   variables: string[];
+  variableRoles: Record<string, VariableRole>;
   editorSegments: EditorSegment[];
 }
 
@@ -91,14 +105,13 @@ function parseJinja2(source: string): CompileResult {
   let pos = 0;
 
   while (pos < source.length) {
-    // Find the earliest opener or stray closer
+    // Find the earliest opener. Like real Jinja2, a stray "}}" or "%}" outside an
+    // expression is plain text (prompts often contain JSON or code).
     const nextVar = source.indexOf('{{', pos);
     const nextBlock = source.indexOf('{%', pos);
     const nextComment = source.indexOf('{#', pos);
-    const strayVarClose = source.indexOf('}}', pos);
-    const strayBlockClose = source.indexOf('%}', pos);
 
-    const candidates = [nextVar, nextBlock, nextComment, strayVarClose, strayBlockClose].filter((i) => i !== -1);
+    const candidates = [nextVar, nextBlock, nextComment].filter((i) => i !== -1);
     if (candidates.length === 0) {
       const rest = source.slice(pos);
       tokens.push({ kind: 'text', raw: rest, inner: rest, index: pos });
@@ -111,15 +124,6 @@ function parseJinja2(source: string): CompileResult {
       const text = source.slice(pos, earliest);
       tokens.push({ kind: 'text', raw: text, inner: text, index: pos });
       editorSegments.push({ type: 'text', raw: text });
-    }
-
-    if (earliest === strayVarClose && earliest !== nextVar) {
-      editorSegments.push({ type: 'text', raw: source.slice(earliest) });
-      return fail('jinja2', 'Unexpected closing delimiter "}}"', source, earliest, editorSegments);
-    }
-    if (earliest === strayBlockClose && earliest !== nextBlock) {
-      editorSegments.push({ type: 'text', raw: source.slice(earliest) });
-      return fail('jinja2', 'Unexpected closing delimiter "%}"', source, earliest, editorSegments);
     }
 
     if (earliest === nextVar) {
@@ -135,7 +139,7 @@ function parseJinja2(source: string): CompileResult {
         return fail('jinja2', 'Unclosed variable expression "{{"', source, earliest, editorSegments);
       }
       tokens.push({ kind: 'var', raw, inner, index: earliest });
-      editorSegments.push({ type: 'variable', raw, name: inner.split('.')[0] });
+      editorSegments.push({ type: 'variable', raw, name: inner });
       pos = closeIdx + 2;
     } else if (earliest === nextBlock) {
       const closeIdx = source.indexOf('%}', earliest + 2);
@@ -288,12 +292,13 @@ function parseJinja2(source: string): CompileResult {
   const parsed = parseBlock([]);
   if ('ok' in parsed) return parsed;
 
-  const variables = collectVariablesFromAst(parsed.nodes);
+  const { variables, variableRoles } = collectVariablesFromAst(parsed.nodes);
   return {
     ok: true,
     mode: 'jinja2',
     ast: parsed.nodes,
     variables,
+    variableRoles,
     editorSegments,
   };
 }
@@ -375,40 +380,50 @@ function parsePython(source: string): CompileResult {
     pos = closeIdx + 1;
   }
 
-  const variables = collectVariablesFromAst(ast);
+  const { variables, variableRoles } = collectVariablesFromAst(ast);
   return {
     ok: true,
     mode: 'python',
     ast,
     variables,
+    variableRoles,
     editorSegments,
   };
 }
 
-function collectVariablesFromAst(nodes: AstNode[]): string[] {
-  const found = new Set<string>();
+const ROLE_PRIORITY: Record<VariableRole, number> = { condition: 0, iterable: 1, value: 2 };
+
+function collectVariablesFromAst(nodes: AstNode[]): {
+  variables: string[];
+  variableRoles: Record<string, VariableRole>;
+} {
+  const variableRoles: Record<string, VariableRole> = Object.create(null);
+  const order: string[] = [];
+
+  function note(path: string[], bound: Set<string>, role: VariableRole) {
+    if (!path[0] || bound.has(path[0])) return;
+    const key = path.join('.');
+    const existing = variableRoles[key];
+    if (existing === undefined) {
+      order.push(key);
+      variableRoles[key] = role;
+    } else if (ROLE_PRIORITY[role] > ROLE_PRIORITY[existing]) {
+      variableRoles[key] = role;
+    }
+  }
 
   function walk(list: AstNode[], bound: Set<string>) {
     for (const node of list) {
       if (node.type === 'var') {
-        const root = node.path[0];
-        if (root && !bound.has(root)) {
-          found.add(root);
-        }
+        note(node.path, bound, 'value');
       } else if (node.type === 'for') {
-        const root = node.iterablePath[0];
-        if (root && !bound.has(root)) {
-          found.add(root);
-        }
+        note(node.iterablePath, bound, 'iterable');
         const childBound = new Set(bound);
         childBound.add(node.itemName);
         walk(node.body, childBound);
         walk(node.elseBody, bound);
       } else if (node.type === 'if') {
-        const root = node.condPath[0];
-        if (root && !bound.has(root)) {
-          found.add(root);
-        }
+        note(node.condPath, bound, 'condition');
         walk(node.thenBody, bound);
         walk(node.elseBody, bound);
       }
@@ -416,7 +431,7 @@ function collectVariablesFromAst(nodes: AstNode[]): string[] {
   }
 
   walk(nodes, new Set());
-  return Array.from(found);
+  return { variables: order, variableRoles: { ...variableRoles } };
 }
 
 function resolvePath(path: string[], scope: TemplateValues): TemplateValue {
@@ -432,6 +447,21 @@ function resolvePath(path: string[], scope: TemplateValues): TemplateValue {
     current = (current as Record<string, TemplateValue>)[key];
   }
   return current;
+}
+
+/**
+ * Look up a path. Unbound (external) paths first try the flat key the form stores
+ * (`values["user.name"]`), then fall back to walking nested objects for API callers.
+ */
+function lookup(path: string[], scope: TemplateValues, bound: Set<string>): TemplateValue {
+  if (path.some((key) => FORBIDDEN_KEYS.has(key))) return undefined;
+  if (path.length > 1 && !bound.has(path[0])) {
+    const flatKey = path.join('.');
+    if (Object.prototype.hasOwnProperty.call(scope, flatKey)) {
+      return scope[flatKey];
+    }
+  }
+  return resolvePath(path, scope);
 }
 
 function isTruthy(val: TemplateValue): boolean {
@@ -459,30 +489,34 @@ function renderAstToSegments(nodes: AstNode[], scope: TemplateValues, bound: Set
     if (node.type === 'text') {
       out.push({ type: 'text', text: node.value });
     } else if (node.type === 'var') {
-      const val = resolvePath(node.path, scope);
-      const rootName = node.path[0];
-      const isBound = bound.has(rootName);
+      const val = lookup(node.path, scope, bound);
+      const key = node.path.join('.');
+      const isBound = bound.has(node.path[0]);
 
       if (val !== undefined && val !== null && (typeof val !== 'string' || val.trim().length > 0)) {
         const text = typeof val === 'string' ? val : String(val);
         out.push({
           type: isBound ? 'text' : 'filled',
           text,
-          name: rootName,
-          multiline: !isBound && (isMultilineVariable(rootName) || text.includes('\n')),
+          name: key,
+          multiline: !isBound && (isMultilineVariable(key) || text.includes('\n')),
         });
-      } else if (isBound) {
+      } else if (isBound && node.path.length === 1) {
+        // An empty loop item renders as nothing, like Jinja2
         out.push({ type: 'text', text: '' });
       } else {
+        // Unfilled external variable, or attribute access on a loop item that has no
+        // such attribute (e.g. `{{ f.name }}` when items are plain strings): keep the
+        // placeholder visible instead of silently dropping it.
         out.push({
           type: 'missing',
           text: node.raw,
-          name: rootName,
-          multiline: isMultilineVariable(rootName),
+          name: key,
+          multiline: !isBound && isMultilineVariable(key),
         });
       }
     } else if (node.type === 'for') {
-      const rawIterable = resolvePath(node.iterablePath, scope);
+      const rawIterable = lookup(node.iterablePath, scope, bound);
       const items = toIterable(rawIterable);
       if (items.length === 0) {
         out.push(...renderAstToSegments(node.elseBody, scope, bound));
@@ -495,7 +529,7 @@ function renderAstToSegments(nodes: AstNode[], scope: TemplateValues, bound: Set
         }
       }
     } else if (node.type === 'if') {
-      const val = resolvePath(node.condPath, scope);
+      const val = lookup(node.condPath, scope, bound);
       const truthy = node.negated ? !isTruthy(val) : isTruthy(val);
       out.push(...renderAstToSegments(truthy ? node.thenBody : node.elseBody, scope, bound));
     }
@@ -512,8 +546,40 @@ export function compileTemplate(source: string, mode: SyntaxMode = 'jinja2'): Co
 }
 
 /**
+ * Infer whether a template uses Jinja2 (`{{ var }}`, `{% tag %}`) or Python (`{var}`)
+ * syntax by compiling it both ways. Returns null when the template has no
+ * placeholders or is genuinely ambiguous (e.g. Python `{{literal}}` escapes next to a
+ * `{var}`), so callers can fall back to a stored or default mode instead of guessing.
+ */
+export function detectSyntaxMode(source: string): SyntaxMode | null {
+  const jinja = compileTemplate(source, 'jinja2');
+  const python = compileTemplate(source, 'python');
+  const usesBlockTags = jinja.ok && jinja.editorSegments.some((seg) => seg.type === 'tag');
+  if (usesBlockTags) return 'jinja2';
+
+  const jinjaCount = jinja.ok ? jinja.variables.length : 0;
+  const pythonCount = python.ok ? python.variables.length : 0;
+  if (jinjaCount === 0 && pythonCount === 0) return null;
+  if (jinjaCount > pythonCount) return 'jinja2';
+  if (pythonCount > jinjaCount) return 'python';
+  return null;
+}
+
+/**
+ * Collect the distinct unresolved placeholders in rendered output.
+ */
+export function collectMissing(segments: RenderedSegment[]): string[] {
+  const names = new Set<string>();
+  for (const seg of segments) {
+    if (seg.type === 'missing' && seg.name) names.add(seg.name);
+  }
+  return Array.from(names);
+}
+
+/**
  * Extract unique external variable names in order of first appearance.
- * Loop-bound names (e.g. `item` in `{% for item in items %}`) are excluded.
+ * Loop-bound names (e.g. `item` in `{% for item in items %}`) are excluded, and
+ * dotted paths on external variables are returned whole (`user.name`).
  */
 export function detectVariables(source: string, mode: SyntaxMode = 'jinja2'): string[] {
   const result = compileTemplate(source, mode);

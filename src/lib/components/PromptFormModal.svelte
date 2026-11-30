@@ -1,7 +1,14 @@
 <script lang="ts">
+  import Icon from './Icon.svelte';
   import { MAX_TITLE_LENGTH, normalizeTags, validatePromptInput, type PromptRecord } from '../db';
-  import { detectSyntaxMode } from '../promptEngine';
-  import { compileTemplate } from '../template';
+  import { compileTemplate, detectSyntaxMode, type SyntaxMode } from '../template';
+
+  export interface PromptFormData {
+    title: string;
+    body: string;
+    tags: string[];
+    syntaxMode: SyntaxMode;
+  }
 
   interface Props {
     open: boolean;
@@ -9,7 +16,11 @@
     initialPrompt?: PromptRecord | null;
     initialBody?: string;
     initialTitle?: string;
-    onSave: (data: { title: string; body: string; tags: string[] }) => void | Promise<void>;
+    /** Syntax of `initialBody` when known (e.g. the workspace's current mode). */
+    initialSyntaxMode?: SyntaxMode | null;
+    /** Fallback when the syntax cannot be detected from the body. */
+    defaultSyntaxMode?: SyntaxMode;
+    onSave: (data: PromptFormData) => void | Promise<void>;
     onCancel: () => void;
   }
 
@@ -19,6 +30,8 @@
     initialPrompt = null,
     initialBody = '',
     initialTitle = '',
+    initialSyntaxMode = null,
+    defaultSyntaxMode = 'jinja2',
     onSave,
     onCancel,
   }: Props = $props();
@@ -29,6 +42,13 @@
   let body = $state('');
   let validationError = $state<string | null>(null);
   let saving = $state(false);
+  const SYNTAX_OPTIONS: Array<[SyntaxMode, string]> = [
+    ['jinja2', 'Jinja2 {{var}}'],
+    ['python', 'Python {var}'],
+  ];
+
+  /** null = auto-detect from the body */
+  let chosenMode = $state<SyntaxMode | null>(null);
 
   const headingId = `prompt-form-title-${Math.random().toString(36).slice(2, 8)}`;
   const titleInputId = `prompt-title-input-${Math.random().toString(36).slice(2, 8)}`;
@@ -36,7 +56,7 @@
   const bodyInputId = `prompt-body-input-${Math.random().toString(36).slice(2, 8)}`;
 
   let parsedTags = $derived(normalizeTags(tagsText.split(',')));
-  let detectedMode = $derived(detectSyntaxMode(body) ?? 'jinja2');
+  let detectedMode = $derived(chosenMode ?? detectSyntaxMode(body) ?? defaultSyntaxMode);
   let compileStatus = $derived(
     body.trim().length > 0 ? compileTemplate(body, detectedMode) : null
   );
@@ -48,10 +68,12 @@
         title = initialPrompt.title;
         tagsText = initialPrompt.tags.join(', ');
         body = initialPrompt.body;
+        chosenMode = initialPrompt.syntaxMode;
       } else {
         title = initialTitle;
         tagsText = '';
         body = initialBody;
+        chosenMode = initialSyntaxMode;
       }
       validationError = null;
       saving = false;
@@ -86,6 +108,7 @@
         title: title.trim(),
         body,
         tags: parsedTags,
+        syntaxMode: detectedMode,
       });
     } catch (errObj) {
       validationError = errObj instanceof Error ? errObj.message : 'Failed to save prompt.';
@@ -108,9 +131,7 @@
   >
     <div class="flex items-center justify-between gap-2">
       <div class="flex items-center gap-2.5">
-        <span class="material-symbols-outlined text-[20px] text-primary" aria-hidden="true">
-          {mode === 'edit' ? 'edit_note' : 'bookmark_add'}
-        </span>
+        <Icon name={mode === 'edit' ? 'edit_note' : 'bookmark_add'} class="text-[20px] text-primary" />
         <h1 id={headingId} class="text-headline-md font-semibold text-on-surface m-0">
           {mode === 'edit' ? 'Edit Prompt' : 'Save Template to IndexedDB'}
         </h1>
@@ -121,7 +142,7 @@
         aria-label="Close modal"
         class="text-secondary hover:text-on-surface p-1 rounded-md hover:bg-surface-container-low cursor-pointer"
       >
-        <span class="material-symbols-outlined text-[20px]">close</span>
+        <Icon name="close" class="text-[20px]" />
       </button>
     </div>
 
@@ -130,7 +151,7 @@
         role="alert"
         class="px-3 py-2 rounded-lg bg-error-container text-on-error-container text-body-sm flex items-center gap-2"
       >
-        <span class="material-symbols-outlined text-[16px] shrink-0" aria-hidden="true">error</span>
+        <Icon name="error" class="text-[16px] shrink-0" />
         <span>{validationError}</span>
       </div>
     {/if}
@@ -194,13 +215,31 @@
               class="inline-flex items-center gap-1 font-mono text-code-sm bg-tertiary-fixed text-on-tertiary-fixed px-2 py-0.5 rounded"
               role="status"
             >
-              <span class="material-symbols-outlined text-[13px]" aria-hidden="true">warning</span>
+              <Icon name="warning" class="text-[13px]" />
               <span>Line {compileStatus.error.line}: {compileStatus.error.message} (can still save)</span>
             </span>
           {:else if compileStatus && compileStatus.ok}
             <span class="font-mono text-code-sm text-secondary">
               {compileStatus.variables.length} {compileStatus.variables.length === 1 ? 'variable' : 'variables'} · {detectedMode === 'jinja2' ? 'Jinja2' : 'Python'}
             </span>
+          {/if}
+        </div>
+        <div class="flex items-center gap-2 font-mono text-code-sm text-secondary" role="group" aria-label="Template syntax">
+          <span>Syntax:</span>
+          {#each SYNTAX_OPTIONS as [value, label] (value)}
+            <button
+              type="button"
+              aria-pressed={detectedMode === value}
+              onclick={() => (chosenMode = value)}
+              class="px-2 py-0.5 rounded transition-colors cursor-pointer {detectedMode === value
+                ? 'bg-primary-fixed text-primary font-semibold'
+                : 'hover:bg-surface-container-low'}"
+            >
+              {label}
+            </button>
+          {/each}
+          {#if chosenMode === null}
+            <span class="text-outline">(auto-detected)</span>
           {/if}
         </div>
         <textarea

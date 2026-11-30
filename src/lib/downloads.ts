@@ -1,5 +1,4 @@
 import type { PromptExportPayload, PromptRecord } from './db';
-import { detectSyntaxMode } from './promptEngine';
 import { detectVariables } from './template';
 
 export function slugifyFilename(title: string): string {
@@ -20,22 +19,27 @@ export function triggerBlobDownload(filename: string, content: string, mimeType:
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  // Revoking in the same tick as click() can cancel the download in Safari and some
+  // Firefox versions; give the browser time to start reading the blob.
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export function buildMarkdownContent(prompt: PromptRecord, includeMetadata = true): string {
   if (!includeMetadata) {
     return `${prompt.body}\n`;
   }
-  const syntax = detectSyntaxMode(prompt.body) ?? 'jinja2';
+  const syntax = prompt.syntaxMode;
   const vars = detectVariables(prompt.body, syntax);
+  // JSON strings are valid YAML double-quoted scalars, with backslashes, quotes and
+  // control characters escaped correctly (a plain `"C:\temp"` is invalid YAML).
+  const q = (value: string) => JSON.stringify(value);
   const lines = [
     '---',
-    `title: "${prompt.title.replace(/"/g, '\\"')}"`,
+    `title: ${q(prompt.title)}`,
     `syntax: ${syntax}`,
-    `tags: [${prompt.tags.map((t) => `"${t.replace(/"/g, '\\"')}"`).join(', ')}]`,
-    `variables: [${vars.map((v) => `"${v}"`).join(', ')}]`,
-    `updatedAt: "${prompt.updatedAt}"`,
+    `tags: [${prompt.tags.map(q).join(', ')}]`,
+    `variables: [${vars.map(q).join(', ')}]`,
+    `updatedAt: ${q(prompt.updatedAt)}`,
     '---',
     '',
     prompt.body,

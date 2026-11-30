@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon, { type IconName } from './Icon.svelte';
   import { toastStore, type ToastTone } from '../stores/toast.svelte';
 
   function toneClasses(tone: ToastTone): string {
@@ -14,7 +15,7 @@
     }
   }
 
-  function toneIcon(tone: ToastTone): string {
+  function toneIcon(tone: ToastTone): IconName {
     switch (tone) {
       case 'error':
         return 'error';
@@ -44,9 +45,7 @@
       class="pointer-events-auto rounded-xl px-3.5 py-2.5 shadow-lg flex items-start justify-between gap-2.5 text-body-sm {toneClasses(item.tone)}"
     >
       <div class="flex items-start gap-2 min-w-0">
-        <span class="material-symbols-outlined text-[18px] shrink-0 mt-0.5" aria-hidden="true">
-          {toneIcon(item.tone)}
-        </span>
+        <Icon name={toneIcon(item.tone)} class="text-[18px] shrink-0 mt-0.5" />
         <span class="leading-snug break-words">{item.message}</span>
       </div>
       <button
@@ -55,7 +54,7 @@
         aria-label="Dismiss notification"
         class="p-0.5 rounded hover:bg-on-surface/10 shrink-0 cursor-pointer"
       >
-        <span class="material-symbols-outlined text-[16px]">close</span>
+        <Icon name="close" class="text-[16px]" />
       </button>
     </div>
   {/each}

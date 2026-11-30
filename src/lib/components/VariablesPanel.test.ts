@@ -70,4 +70,30 @@ describe('VariablesPanel', () => {
 
     expect(screen.getByText(/No variables detected/i)).toBeInTheDocument();
   });
+
+  it('renders condition-only variables as checkboxes that are never "Missing"', async () => {
+    const onUpdateValue = vi.fn();
+    render(VariablesPanel, {
+      props: {
+        variables: ['include_tests', 'items'],
+        variableRoles: { include_tests: 'condition', items: 'iterable' },
+        values: {},
+        onUpdateValue,
+        onReset: vi.fn(),
+        onUndoReset: vi.fn(),
+        canUndoReset: false,
+      },
+    });
+
+    const checkbox = screen.getByLabelText(/include_tests/i) as HTMLInputElement;
+    expect(checkbox.type).toBe('checkbox');
+    expect(screen.getAllByText('Missing')).toHaveLength(1); // only `items`
+
+    await fireEvent.click(checkbox);
+    expect(onUpdateValue).toHaveBeenCalledWith('include_tests', 'true');
+
+    const list = screen.getByLabelText(/items/i);
+    expect(list.tagName).toBe('TEXTAREA');
+  });
 });
+

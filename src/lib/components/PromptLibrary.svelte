@@ -1,21 +1,24 @@
 <script lang="ts">
+  import Icon from './Icon.svelte';
   import type { PromptRecord } from '../db';
   import { downloadPromptMarkdown } from '../downloads';
-  import { detectSyntaxMode } from '../promptEngine';
   import { libraryStore } from '../stores/library.svelte';
   import { toastStore } from '../stores/toast.svelte';
   import { compileTemplate, type SyntaxMode } from '../template';
   import ConfirmModal from './ConfirmModal.svelte';
-  import PromptFormModal from './PromptFormModal.svelte';
+  import PromptFormModal, { type PromptFormData } from './PromptFormModal.svelte';
 
   interface Props {
     includeMarkdownMetadata: boolean;
-    onOpenInWorkspace: (prompt: PromptRecord, mode: SyntaxMode) => void;
+    /** Fallback syntax for new prompts whose body has no detectable placeholders. */
+    defaultSyntaxMode?: SyntaxMode;
+    onOpenInWorkspace: (prompt: PromptRecord) => void;
     onSaveWorkspacePrompt?: () => void;
   }
 
   let {
     includeMarkdownMetadata,
+    defaultSyntaxMode = 'jinja2',
     onOpenInWorkspace,
     onSaveWorkspacePrompt,
   }: Props = $props();
@@ -23,7 +26,6 @@
   let searchQuery = $state('');
   let sourceFilter = $state<'all' | 'custom' | 'example'>('all');
   let activeTag = $state<string | null>(null);
-  let tagFilteredIds = $state<Set<string> | null>(null);
 
   let formModalOpen = $state(false);
   let formModalMode = $state<'create' | 'edit'>('create');
@@ -42,40 +44,14 @@
     return Array.from(tagSet).sort();
   });
 
-  // Query IndexedDB's `tags` multi-entry index whenever activeTag or prompts change
-  $effect(() => {
-    const tag = activeTag;
-    // Track prompts length/ids so tag index query refreshes after mutations
-    const _version = libraryStore.prompts.length;
-    void _version;
-
-    if (!tag) {
-      tagFilteredIds = null;
-      return;
-    }
-
-    let cancelled = false;
-    libraryStore.queryByTag(tag).then((matches) => {
-      if (!cancelled) {
-        tagFilteredIds = new Set(matches.map((m) => m.id));
-      }
-    }).catch(() => {
-      if (!cancelled) {
-        tagFilteredIds = new Set();
-      }
-    });
-
-    return () => {
-      cancelled = true;
-    };
-  });
-
   let filteredPrompts = $derived.by(() => {
     const q = searchQuery.trim().toLowerCase();
     return libraryStore.prompts.filter((p) => {
       if (sourceFilter === 'custom' && p.isExample) return false;
       if (sourceFilter === 'example' && !p.isExample) return false;
-      if (tagFilteredIds !== null && !tagFilteredIds.has(p.id)) return false;
+      // Filter on in-memory tags so edits are reflected immediately (no async
+      // IndexedDB round trip that could go stale or flicker).
+      if (activeTag && !p.tags.includes(activeTag)) return false;
       if (q && !p.title.toLowerCase().includes(q)) return false;
       return true;
     });
@@ -105,7 +81,7 @@
     formModalOpen = true;
   }
 
-  async function handleFormSave(data: { title: string; body: string; tags: string[] }) {
+  async function handleFormSave(data: PromptFormData) {
     if (formModalMode === 'edit' && editingPrompt) {
       await libraryStore.update(editingPrompt.id, data);
       toastStore.push(`Updated "${data.title}".`, 'success');
@@ -118,8 +94,12 @@
   }
 
   async function handleDuplicate(prompt: PromptRecord) {
-    const copy = await libraryStore.duplicate(prompt.id);
-    toastStore.push(`Duplicated as "${copy.title}".`, 'success');
+    try {
+      const copy = await libraryStore.duplicate(prompt.id);
+      toastStore.push(`Duplicated as "${copy.title}".`, 'success');
+    } catch {
+      // libraryStore already surfaced an error toast
+    }
   }
 
   async function handleConfirmDelete() {
@@ -130,6 +110,8 @@
       await libraryStore.remove(pendingDelete.id);
       pendingDelete = null;
       toastStore.push(`Deleted "${title}".`, 'info');
+    } catch {
+      // libraryStore already surfaced an error toast; keep the dialog open to retry
     } finally {
       deleting = false;
     }
@@ -163,7 +145,7 @@
 
     <div class="flex flex-wrap items-center gap-2.5">
       <div class="relative flex items-center bg-surface-container-lowest rounded-lg shadow-sm px-3 h-9 w-64 border border-outline-variant/30">
-        <span class="material-symbols-outlined text-[16px] text-secondary mr-1.5" aria-hidden="true">search</span>
+        <Icon name="search" class="text-[16px] text-secondary mr-1.5" />
         <input
           type="search"
           bind:value={searchQuery}
@@ -211,7 +193,7 @@
         onclick={openCreateModal}
         class="text-label-md font-medium bg-primary-container hover:bg-primary text-on-primary px-3.5 h-9 rounded-lg flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer"
       >
-        <span class="material-symbols-outlined text-[16px]" aria-hidden="true">add</span>
+        <Icon name="add" class="text-[16px]" />
         <span>Create prompt</span>
       </button>
     </div>
@@ -221,7 +203,7 @@
   <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-surface-container-low rounded-xl px-4 py-3">
     <div class="flex items-center gap-3">
       <div class="w-8 h-8 rounded-lg bg-primary-fixed flex items-center justify-center shrink-0" aria-hidden="true">
-        <span class="material-symbols-outlined text-[18px] text-primary">database</span>
+        <Icon name="database" class="text-[18px] text-primary" />
       </div>
       <div class="flex flex-col">
         <div class="flex items-center gap-2 flex-wrap">
@@ -243,7 +225,7 @@
         onclick={onSaveWorkspacePrompt}
         class="text-label-md font-medium bg-surface-container-lowest hover:bg-surface-container text-on-surface px-3 h-8 rounded-lg flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer self-start sm:self-auto"
       >
-        <span class="material-symbols-outlined text-[16px] text-primary" aria-hidden="true">bookmark_add</span>
+        <Icon name="bookmark_add" class="text-[16px] text-primary" />
         <span>Save Current Workspace</span>
       </button>
     {/if}
@@ -286,7 +268,7 @@
   {:else if libraryStore.prompts.length === 0}
     <div class="bg-surface-container-lowest rounded-xl p-12 text-center shadow-sm flex flex-col items-center gap-3">
       <div class="w-12 h-12 rounded-xl bg-surface-container-low flex items-center justify-center text-primary">
-        <span class="material-symbols-outlined text-[26px]" aria-hidden="true">library_books</span>
+        <Icon name="library_books" class="text-[26px]" />
       </div>
       <h2 class="text-headline-sm font-semibold text-on-surface m-0">Your prompt library is empty</h2>
       <p class="text-body-md text-secondary max-w-md m-0">
@@ -297,13 +279,13 @@
         onclick={openCreateModal}
         class="mt-2 text-label-md font-medium bg-primary-container hover:bg-primary text-on-primary px-4 py-2 rounded-lg flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer"
       >
-        <span class="material-symbols-outlined text-[16px]" aria-hidden="true">add</span>
+        <Icon name="add" class="text-[16px]" />
         <span>Create prompt</span>
       </button>
     </div>
   {:else if filteredPrompts.length === 0}
     <div class="bg-surface-container-lowest rounded-xl p-10 text-center shadow-sm flex flex-col items-center gap-2.5">
-      <span class="material-symbols-outlined text-[28px] text-outline-variant" aria-hidden="true">search_off</span>
+      <Icon name="search_off" class="text-[28px] text-outline-variant" />
       <p class="text-body-md font-medium text-on-surface m-0">No prompts match your current filter</p>
       <button
         type="button"
@@ -316,7 +298,7 @@
   {:else}
     <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
       {#each filteredPrompts as prompt (prompt.id)}
-        {@const mode = detectSyntaxMode(prompt.body) ?? 'jinja2'}
+        {@const mode = prompt.syntaxMode}
         {@const compiled = compileTemplate(prompt.body, mode)}
         <article
           class="bg-surface-container-lowest rounded-xl shadow-sm hover:shadow-md transition-shadow flex flex-col justify-between p-4 gap-3.5"
@@ -346,7 +328,7 @@
                       class="inline-flex items-center gap-1 font-mono text-code-sm bg-tertiary-fixed text-on-tertiary-fixed px-2 py-0.5 rounded"
                       title={`Line ${compiled.error.line}: ${compiled.error.message}`}
                     >
-                      <span class="material-symbols-outlined text-[12px]" aria-hidden="true">warning</span>
+                      <Icon name="warning" class="text-[12px]" />
                       <span>Syntax L{compiled.error.line}</span>
                     </span>
                   {/if}
@@ -361,7 +343,7 @@
                   title="Edit prompt"
                   class="text-secondary hover:text-primary p-1 rounded-md hover:bg-surface-container-low transition-colors cursor-pointer"
                 >
-                  <span class="material-symbols-outlined text-[17px]">edit</span>
+                  <Icon name="edit" class="text-[17px]" />
                 </button>
                 <button
                   type="button"
@@ -370,7 +352,7 @@
                   title="Duplicate prompt"
                   class="text-secondary hover:text-primary p-1 rounded-md hover:bg-surface-container-low transition-colors cursor-pointer"
                 >
-                  <span class="material-symbols-outlined text-[17px]">content_copy</span>
+                  <Icon name="content_copy" class="text-[17px]" />
                 </button>
                 <button
                   type="button"
@@ -379,7 +361,7 @@
                   title="Delete prompt"
                   class="text-secondary hover:text-error p-1 rounded-md hover:bg-error-container/40 transition-colors cursor-pointer"
                 >
-                  <span class="material-symbols-outlined text-[17px]">delete</span>
+                  <Icon name="delete" class="text-[17px]" />
                 </button>
               </div>
             </div>
@@ -418,7 +400,7 @@
           <div class="flex flex-col gap-3">
             <div class="flex items-center justify-between text-on-surface-variant">
               <div class="flex items-center gap-1.5">
-                <span class="material-symbols-outlined text-[15px]" aria-hidden="true">data_object</span>
+                <Icon name="data_object" class="text-[15px]" />
                 <span class="font-mono text-code-sm">
                   {compiled.ok
                     ? `${compiled.variables.length} ${compiled.variables.length === 1 ? 'variable' : 'variables'}`
@@ -431,10 +413,10 @@
             <div class="flex items-center justify-between gap-2 pt-1">
               <button
                 type="button"
-                onclick={() => onOpenInWorkspace(prompt, mode)}
+                onclick={() => onOpenInWorkspace(prompt)}
                 class="text-label-md font-medium text-primary hover:text-on-primary-fixed-variant bg-primary-fixed/60 hover:bg-primary-fixed px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer"
               >
-                <span class="material-symbols-outlined text-[16px]" aria-hidden="true">open_in_new</span>
+                <Icon name="open_in_new" class="text-[16px]" />
                 <span>Open in Workspace</span>
               </button>
 
@@ -443,7 +425,7 @@
                 onclick={() => downloadPromptMarkdown(prompt, includeMarkdownMetadata)}
                 class="text-label-md font-medium text-on-surface-variant hover:text-on-surface bg-surface-container-low hover:bg-surface-container px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer"
               >
-                <span class="material-symbols-outlined text-[16px]" aria-hidden="true">download</span>
+                <Icon name="download" class="text-[16px]" />
                 <span>Download .md</span>
               </button>
             </div>
@@ -458,6 +440,7 @@
   open={formModalOpen}
   mode={formModalMode}
   initialPrompt={editingPrompt}
+  {defaultSyntaxMode}
   onSave={handleFormSave}
   onCancel={() => {
     formModalOpen = false;

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from './Icon.svelte';
   interface Props {
     open: boolean;
     title: string;
@@ -60,7 +61,11 @@
 
   async function handleConfirmClick() {
     if (!canConfirm) return;
-    await onConfirm();
+    try {
+      await onConfirm();
+    } catch {
+      // Callers surface their own errors; never leak an unhandled rejection
+    }
   }
 </script>
 
@@ -79,9 +84,7 @@
           : 'bg-primary-fixed text-primary'}"
         aria-hidden="true"
       >
-        <span class="material-symbols-outlined text-[20px]">
-          {destructive ? 'warning' : 'help'}
-        </span>
+        <Icon name={destructive ? 'warning' : 'help'} class="text-[20px]" />
       </div>
       <div class="flex flex-col gap-1 min-w-0">
         <h1 id={headingId} class="text-headline-sm font-semibold text-on-surface m-0">

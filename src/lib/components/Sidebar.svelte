@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon, { type IconName } from './Icon.svelte';
   export type NavSection = 'workspace' | 'library' | 'history' | 'settings';
 
   interface Props {
@@ -10,7 +11,7 @@
 
   let { activeSection, onSelectSection, variableCount, mobileOpen = false }: Props = $props();
 
-  const navItems: Array<{ id: NavSection; label: string; icon: string }> = [
+  const navItems: Array<{ id: NavSection; label: string; icon: IconName }> = [
     { id: 'workspace', label: 'Prompt Workspace', icon: 'edit_note' },
     { id: 'library', label: 'Prompt Library', icon: 'dataset' },
     { id: 'history', label: 'History & Diffs', icon: 'history' },
@@ -44,7 +45,7 @@
             ? 'bg-surface-container text-primary font-medium'
             : 'text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface'}"
         >
-          <span class="material-symbols-outlined text-[18px]">{item.icon}</span>
+          <Icon name={item.icon} class="text-[18px]" />
           <span class="text-body-sm">{item.label}</span>
         </button>
       {/each}
@@ -53,7 +54,7 @@
 
   <div class="p-3 bg-surface-container-low m-2 rounded-lg flex items-center justify-between">
     <div class="flex items-center gap-2">
-      <span class="material-symbols-outlined text-[16px] text-tertiary-container">info</span>
+      <Icon name="info" class="text-[16px] text-tertiary-container" />
       <span class="font-mono text-code-sm text-on-surface-variant">
         {variableCount} {variableCount === 1 ? 'var' : 'vars'}
       </span>

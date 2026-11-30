@@ -14,26 +14,33 @@
     DEFAULT_SYNTAX_MODE,
     DEFAULT_TEMPLATE,
     DEFAULT_VALUES,
-    detectSyntaxMode,
+    STORAGE_KEY,
     loadPersistedState,
+    parsePersistedState,
     savePersistedState,
+    type PersistedState,
     type SyntaxMode,
   } from './lib/promptEngine';
   import {
+    collectMissing,
     compileTemplate,
+    detectSyntaxMode,
     renderCompiledSegments,
     type CompileSuccess,
   } from './lib/template';
   import { libraryStore } from './lib/stores/library.svelte';
   import { toastStore } from './lib/stores/toast.svelte';
 
+  const SAVE_DEBOUNCE_MS = 300;
+
   const initial = loadPersistedState();
 
   let template = $state(initial.template);
   let syntaxMode = $state<SyntaxMode>(initial.syntaxMode);
   let values = $state<Record<string, string>>(initial.values);
-  let activeFileName = $state<string | null>(initial.activeFileName ?? null);
-  let includeMarkdownMetadata = $state<boolean>(initial.includeMarkdownMetadata ?? true);
+  let activeFileName = $state<string | null>(initial.activeFileName);
+  let includeMarkdownMetadata = $state<boolean>(initial.includeMarkdownMetadata);
+  let defaultSyntaxMode = $state<SyntaxMode>(initial.defaultSyntaxMode);
   let activeSection = $state<NavSection>('workspace');
   let mobileNavOpen = $state(false);
 
@@ -45,79 +52,159 @@
   let previousValuesSnapshot = $state<Record<string, string> | null>(null);
   let undoTimer: ReturnType<typeof setTimeout> | undefined;
 
-  // Compile current template and keep last valid AST so preview stays intact on syntax error
-  let compileResult = $derived(compileTemplate(template, syntaxMode));
-  const initialCompiled = compileTemplate(initial.template, initial.syntaxMode);
-  let lastValidCompile = $state<CompileSuccess>(
-    initialCompiled.ok
-      ? initialCompiled
-      : {
-          ok: true,
-          mode: initial.syntaxMode,
-          ast: [{ type: 'text', value: initial.template }],
-          variables: [],
-          editorSegments: [{ type: 'text', raw: initial.template }],
-        }
-  );
+  let saveFailed = $state(false);
+  let saveTimer: ReturnType<typeof setTimeout> | undefined;
+  let pendingSave: PersistedState | null = null;
+  // JSON of what localStorage holds (as far as this tab knows). Lets the save effect
+  // skip no-op writes, so loading or adopting another tab's state never echoes back.
+  let lastPersistedJson = JSON.stringify(initial);
 
-  $effect(() => {
+  function plainTextCompile(source: string, mode: SyntaxMode): CompileSuccess {
+    return {
+      ok: true,
+      mode,
+      ast: [{ type: 'text', value: source }],
+      variables: [],
+      variableRoles: {},
+      editorSegments: [{ type: 'text', raw: source }],
+    };
+  }
+
+  // Compile the current template. While it has a syntax error, keep previewing the
+  // last valid AST, but only if it was compiled in the same syntax mode.
+  let compileResult = $derived(compileTemplate(template, syntaxMode));
+  let lastValidCompile: CompileSuccess | null = null; // plain cache, not reactive state
+  let activeCompile = $derived.by((): CompileSuccess => {
     if (compileResult.ok) {
       lastValidCompile = compileResult;
+      return compileResult;
     }
+    if (lastValidCompile && lastValidCompile.mode === compileResult.mode) {
+      return lastValidCompile;
+    }
+    return plainTextCompile(template, syntaxMode);
   });
-
-  let activeCompile = $derived(compileResult.ok ? compileResult : lastValidCompile);
   let syntaxError = $derived(compileResult.ok ? null : compileResult.error);
   let variables = $derived(activeCompile.variables);
+  let variableRoles = $derived(activeCompile.variableRoles);
   let editorSegments = $derived(compileResult.editorSegments);
   let renderedSegments = $derived(renderCompiledSegments(activeCompile, values));
   let compiledText = $derived(renderedSegments.map((s) => s.text).join(''));
   let charCount = $derived(compiledText.length);
   let tokenCount = $derived(Math.ceil(charCount / 4));
-  let missingCount = $derived(
-    variables.filter((name) => !(values[name] && values[name].trim().length > 0)).length
-  );
+  // Count what is actually unresolved in the output, not which inputs are empty
+  let missingCount = $derived(collectMissing(renderedSegments).length);
 
-  // Initialize IndexedDB library strictly in the browser via onMount
+  function currentState(): PersistedState {
+    return {
+      template,
+      syntaxMode,
+      values: { ...values },
+      activeFileName,
+      includeMarkdownMetadata,
+      defaultSyntaxMode,
+    };
+  }
+
+  function flushSave() {
+    if (saveTimer) clearTimeout(saveTimer);
+    saveTimer = undefined;
+    if (!pendingSave) return;
+    const snapshot = pendingSave;
+    const ok = savePersistedState(snapshot);
+    pendingSave = null;
+    if (ok) lastPersistedJson = JSON.stringify(snapshot);
+    if (!ok && !saveFailed) {
+      toastStore.push(
+        'Workspace changes could not be saved: browser storage is full or blocked. Copy your template somewhere safe.',
+        'error',
+        8000
+      );
+    } else if (ok && saveFailed) {
+      toastStore.push('Workspace saving works again.', 'success');
+    }
+    saveFailed = !ok;
+  }
+
+  // Persist workspace state to localStorage, debounced so large templates are not
+  // re-serialized on every keystroke.
+  $effect(() => {
+    const next = currentState();
+    if (saveTimer) clearTimeout(saveTimer);
+    if (JSON.stringify(next) === lastPersistedJson && !saveFailed) {
+      pendingSave = null;
+      return;
+    }
+    pendingSave = next;
+    saveTimer = setTimeout(flushSave, SAVE_DEBOUNCE_MS);
+  });
+
+  function applyRemoteState(next: PersistedState) {
+    lastPersistedJson = JSON.stringify(next);
+    template = next.template;
+    syntaxMode = next.syntaxMode;
+    values = next.values;
+    activeFileName = next.activeFileName;
+    includeMarkdownMetadata = next.includeMarkdownMetadata;
+    defaultSyntaxMode = next.defaultSyntaxMode;
+  }
+
   onMount(() => {
+    // Initialize IndexedDB library strictly in the browser
     libraryStore.init().catch(() => {
       // libraryStore already pushes an error toast
     });
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') flushSave();
+    };
+    // Another tab saved its workspace: adopt it unless we have unsaved edits of our
+    // own, which will be written (and win) a moment later.
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== STORAGE_KEY || event.newValue === null || pendingSave) return;
+      applyRemoteState(parsePersistedState(event.newValue));
+    };
+
+    window.addEventListener('pagehide', flushSave);
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      flushSave();
+      window.removeEventListener('pagehide', flushSave);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('storage', onStorage);
+    };
   });
 
-  // Persist workspace state to localStorage
-  $effect(() => {
-    savePersistedState({
-      template,
-      syntaxMode,
-      values,
-      activeFileName,
-      includeMarkdownMetadata,
-    });
-  });
+  /** Keep only values for variables the new template actually uses. */
+  function valuesForTemplate(source: string, mode: SyntaxMode): Record<string, string> {
+    const compiled = compileTemplate(source, mode);
+    if (!compiled.ok) return values;
+    const keep = new Set(compiled.variables);
+    return Object.fromEntries(Object.entries(values).filter(([key]) => keep.has(key)));
+  }
 
-  function handleLoadTemplateFile(content: string, fileName: string) {
-    template = content;
-    activeFileName = fileName;
-    const detected = detectSyntaxMode(content);
-    if (detected && detected !== syntaxMode) {
-      syntaxMode = detected;
-    }
+  function resetUndo() {
     previousValuesSnapshot = null;
     if (undoTimer) clearTimeout(undoTimer);
   }
 
+  function handleLoadTemplateFile(content: string, fileName: string) {
+    const mode = detectSyntaxMode(content) ?? defaultSyntaxMode;
+    values = valuesForTemplate(content, mode);
+    template = content;
+    syntaxMode = mode;
+    activeFileName = fileName;
+    resetUndo();
+  }
+
   function handleUpdateValue(name: string, val: string) {
     values = { ...values, [name]: val };
-    if (previousValuesSnapshot) {
-      previousValuesSnapshot = null;
-      if (undoTimer) clearTimeout(undoTimer);
-    }
+    if (previousValuesSnapshot) resetUndo();
   }
 
   function handleClearValues() {
-    activeFileName = null;
-    const hasAnyValue = Object.values(values).some((v) => v && v.trim().length > 0);
+    const hasAnyValue = variables.some((name) => (values[name] ?? '').trim().length > 0);
     if (!hasAnyValue) return;
 
     previousValuesSnapshot = { ...values };
@@ -132,45 +219,70 @@
   function handleUndoClear() {
     if (!previousValuesSnapshot) return;
     values = { ...previousValuesSnapshot };
-    previousValuesSnapshot = null;
-    if (undoTimer) clearTimeout(undoTimer);
+    resetUndo();
+  }
+
+  function markCopied() {
+    copied = true;
+    if (copyTimer) clearTimeout(copyTimer);
+    copyTimer = setTimeout(() => {
+      copied = false;
+    }, 1800);
+  }
+
+  function legacyCopy(text: string): boolean {
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', '');
+    textarea.style.position = 'fixed';
+    textarea.style.opacity = '0';
+    document.body.appendChild(textarea);
+    textarea.select();
+    let ok = false;
+    try {
+      ok = document.execCommand('copy');
+    } catch {
+      ok = false;
+    }
+    document.body.removeChild(textarea);
+    return ok;
   }
 
   async function handleCopy() {
+    // The preview shows the last valid compile during a syntax error; never let a
+    // stale prompt reach the clipboard.
+    if (syntaxError) {
+      toastStore.push(`Fix the template syntax error on line ${syntaxError.line} before copying.`, 'warning');
+      return;
+    }
+    const text = compiledText;
     try {
-      await navigator.clipboard.writeText(compiledText);
-      copied = true;
-      if (copyTimer) clearTimeout(copyTimer);
-      copyTimer = setTimeout(() => {
-        copied = false;
-      }, 1800);
+      await navigator.clipboard.writeText(text);
+      markCopied();
     } catch {
-      const textarea = document.createElement('textarea');
-      textarea.value = compiledText;
-      textarea.style.position = 'fixed';
-      textarea.style.opacity = '0';
-      document.body.appendChild(textarea);
-      textarea.select();
-      document.execCommand('copy');
-      document.body.removeChild(textarea);
-      copied = true;
-      if (copyTimer) clearTimeout(copyTimer);
-      copyTimer = setTimeout(() => {
-        copied = false;
-      }, 1800);
+      if (legacyCopy(text)) {
+        markCopied();
+      } else {
+        toastStore.push('Copy failed. Select the compiled output and copy it manually.', 'error');
+      }
     }
   }
 
-  function handleOpenLibraryPrompt(prompt: PromptRecord, mode: SyntaxMode) {
+  function handleOpenLibraryPrompt(prompt: PromptRecord) {
+    values = valuesForTemplate(prompt.body, prompt.syntaxMode);
     template = prompt.body;
-    syntaxMode = mode;
+    syntaxMode = prompt.syntaxMode;
     activeFileName = prompt.title;
-    previousValuesSnapshot = null;
-    if (undoTimer) clearTimeout(undoTimer);
+    resetUndo();
     activeSection = 'workspace';
   }
 
-  async function handleSaveWorkspaceToLibrary(data: { title: string; body: string; tags: string[] }) {
+  async function handleSaveWorkspaceToLibrary(data: {
+    title: string;
+    body: string;
+    tags: string[];
+    syntaxMode: SyntaxMode;
+  }) {
     await libraryStore.create(data);
     saveFromWorkspaceOpen = false;
     toastStore.push(`Saved "${data.title}" to Prompt Library.`, 'success');
@@ -181,7 +293,7 @@
     syntaxMode = DEFAULT_SYNTAX_MODE;
     values = { ...DEFAULT_VALUES };
     activeFileName = null;
-    previousValuesSnapshot = null;
+    resetUndo();
     activeSection = 'workspace';
     toastStore.push('Restored default sample prompt.', 'info');
   }
@@ -194,6 +306,7 @@
   onUndoClear={handleUndoClear}
   canUndoClear={previousValuesSnapshot !== null}
   onCopy={handleCopy}
+  copyDisabled={syntaxError !== null}
   {copied}
   onToggleMobileNav={() => (mobileNavOpen = !mobileNavOpen)}
 />
@@ -231,12 +344,14 @@
               variableCount={variables.length}
               {activeFileName}
               {syntaxError}
+              {saveFailed}
               onLoadFile={handleLoadTemplateFile}
               onClearFileBadge={() => (activeFileName = null)}
               onSaveToLibrary={() => (saveFromWorkspaceOpen = true)}
             />
             <VariablesPanel
               {variables}
+              {variableRoles}
               {values}
               onUpdateValue={handleUpdateValue}
               onReset={handleClearValues}
@@ -254,6 +369,7 @@
               {missingCount}
               {syntaxError}
               {copied}
+              copyDisabled={syntaxError !== null}
               onCopy={handleCopy}
             />
           </div>
@@ -262,14 +378,15 @@
     {:else if activeSection === 'library'}
       <PromptLibrary
         {includeMarkdownMetadata}
+        {defaultSyntaxMode}
         onOpenInWorkspace={handleOpenLibraryPrompt}
         onSaveWorkspacePrompt={() => (saveFromWorkspaceOpen = true)}
       />
     {:else if activeSection === 'settings'}
       <SettingsView
-        defaultSyntaxMode={syntaxMode}
+        {defaultSyntaxMode}
         {includeMarkdownMetadata}
-        onDefaultSyntaxChange={(mode) => (syntaxMode = mode)}
+        onDefaultSyntaxChange={(mode) => (defaultSyntaxMode = mode)}
         onIncludeMarkdownMetadataChange={(enabled) => (includeMarkdownMetadata = enabled)}
         onRestoreDefaultSample={restoreDefaultSample}
       />
@@ -307,6 +424,7 @@
   mode="create"
   initialTitle={activeFileName ? activeFileName.replace(/\.(txt|md|markdown)$/i, '') : ''}
   initialBody={template}
+  initialSyntaxMode={syntaxMode}
   onSave={handleSaveWorkspaceToLibrary}
   onCancel={() => (saveFromWorkspaceOpen = false)}
 />

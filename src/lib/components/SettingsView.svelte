@@ -1,4 +1,6 @@
 <script lang="ts">
+  import Icon from './Icon.svelte';
+  import { DB_VERSION } from '../db';
   import { downloadPromptsJsonExport } from '../downloads';
   import { libraryStore } from '../stores/library.svelte';
   import { toastStore } from '../stores/toast.svelte';
@@ -27,12 +29,57 @@
   let deletingAll = $state(false);
   let importInputEl: HTMLInputElement | undefined;
 
+  let requestingPersistence = $state(false);
+  /** Origin-wide usage/quota from navigator.storage.estimate(), when supported. */
+  let estimate = $state<{ usage: number; quota: number } | null>(null);
+
   let promptCount = $derived(libraryStore.prompts.length);
   let approxBytes = $derived(
     new TextEncoder().encode(JSON.stringify(libraryStore.prompts)).length
   );
   let approxKb = $derived((approxBytes / 1024).toFixed(1));
-  let usagePercent = $derived(Math.min(100, Math.max(promptCount > 0 ? 2 : 0, Math.round((approxBytes / (5 * 1024 * 1024)) * 100))));
+  let usagePercent = $derived(
+    estimate && estimate.quota > 0
+      ? Math.min(100, Math.max(estimate.usage > 0 ? 1 : 0, Math.round((estimate.usage / estimate.quota) * 100)))
+      : null
+  );
+
+  function formatBytes(bytes: number): string {
+    if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
+    if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
+    return `${(bytes / 1024).toFixed(1)} KB`;
+  }
+
+  async function refreshEstimate() {
+    if (typeof navigator === 'undefined' || !navigator.storage?.estimate) return;
+    try {
+      const { usage = 0, quota = 0 } = await navigator.storage.estimate();
+      estimate = { usage, quota };
+    } catch {
+      estimate = null;
+    }
+  }
+
+  // Measure on mount and again after library changes
+  $effect(() => {
+    void libraryStore.prompts.length;
+    void refreshEstimate();
+  });
+
+  async function handleRequestPersistence() {
+    requestingPersistence = true;
+    try {
+      const granted = await libraryStore.requestPersistence();
+      toastStore.push(
+        granted
+          ? 'Persistent storage granted: the browser will not evict your library under storage pressure.'
+          : 'The browser declined persistent storage. Export your library regularly as a backup.',
+        granted ? 'success' : 'warning'
+      );
+    } finally {
+      requestingPersistence = false;
+    }
+  }
 
   async function handleExportAll() {
     if (exporting) return;
@@ -44,6 +91,8 @@
         `Exported ${payload.prompts.length} ${payload.prompts.length === 1 ? 'prompt' : 'prompts'} to JSON.`,
         'success'
       );
+    } catch {
+      // libraryStore already surfaced an error toast
     } finally {
       exporting = false;
     }
@@ -65,11 +114,11 @@
         toastStore.push('Invalid JSON file. Please select a valid PromptFill export archive.', 'error');
         return;
       }
-      const imported = await libraryStore.importArchive(parsed);
-      toastStore.push(
-        `Imported ${imported} ${imported === 1 ? 'prompt' : 'prompts'} into your library.`,
-        'success'
-      );
+      const { imported, updated, skipped } = await libraryStore.importArchive(parsed, defaultSyntaxMode);
+      const parts = [`${imported} new`];
+      if (updated > 0) parts.push(`${updated} updated (archive copy was newer)`);
+      if (skipped > 0) parts.push(`${skipped} skipped (local copy is same or newer)`);
+      toastStore.push(`Import complete: ${parts.join(', ')}.`, 'success', 6500);
     } catch {
       // libraryStore already surfaces the error toast
     } finally {
@@ -83,6 +132,8 @@
       await libraryStore.deleteAll();
       deleteAllModalOpen = false;
       toastStore.push('All prompts deleted from IndexedDB.', 'info');
+    } catch {
+      // libraryStore already surfaced an error toast
     } finally {
       deletingAll = false;
     }
@@ -109,7 +160,7 @@
   <section class="bg-surface-container-lowest rounded-xl shadow-sm overflow-hidden flex flex-col">
     <div class="flex items-center justify-between px-6 py-4 bg-surface-container-low">
       <div class="flex items-center gap-2.5">
-        <span class="material-symbols-outlined text-[20px] text-primary" aria-hidden="true">tune</span>
+        <Icon name="tune" class="text-[20px] text-primary" />
         <h2 class="text-headline-sm font-semibold text-on-surface m-0">Workspace &amp; Editor Preferences</h2>
       </div>
       <span class="font-mono text-code-sm text-secondary">Auto-applied</span>
@@ -119,7 +170,7 @@
       <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 py-1">
         <div class="flex flex-col gap-0.5 min-w-0">
           <span class="text-label-md font-medium text-on-surface">Default Template Syntax</span>
-          <span class="text-body-sm text-secondary">Choose how variable placeholders are parsed in the workspace.</span>
+          <span class="text-body-sm text-secondary">Used when a loaded file or new library prompt has no detectable placeholder syntax. Switch the current workspace from the header.</span>
         </div>
         <div
           aria-label="Default Template Syntax"
@@ -192,31 +243,48 @@
   <section class="bg-surface-container-lowest rounded-xl shadow-sm overflow-hidden flex flex-col">
     <div class="flex items-center justify-between px-6 py-4 bg-surface-container-low">
       <div class="flex items-center gap-2.5">
-        <span class="material-symbols-outlined text-[20px] text-primary" aria-hidden="true">database</span>
+        <Icon name="database" class="text-[20px] text-primary" />
         <h2 class="text-headline-sm font-semibold text-on-surface m-0">Browser IndexedDB Storage</h2>
       </div>
       <span class="font-mono text-code-sm bg-surface-container text-primary px-2 py-0.5 rounded">
-        IndexedDB v1
+        IndexedDB v{DB_VERSION}
       </span>
     </div>
 
     <div class="p-6 flex flex-col gap-5">
       <!-- Storage Meter -->
       <div class="flex flex-col gap-2 bg-surface-container-low p-3.5 rounded-lg">
-        <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
           <span class="font-mono text-code-sm text-on-surface">
-            {promptCount} {promptCount === 1 ? 'prompt template' : 'prompt templates'} stored · {approxKb} KB used in browser IndexedDB
+            {promptCount} {promptCount === 1 ? 'prompt template' : 'prompt templates'} stored · ~{approxKb} KB of prompt data
           </span>
+          <span class="flex items-center gap-2">
+            <span class="font-mono text-code-sm text-secondary">
+              {libraryStore.isPersisted ? 'Persistent' : 'Best-effort'}
+            </span>
+            {#if !libraryStore.isPersisted}
+              <button
+                type="button"
+                disabled={requestingPersistence}
+                onclick={handleRequestPersistence}
+                class="text-label-sm font-medium text-primary hover:underline cursor-pointer disabled:opacity-50"
+              >
+                Make persistent
+              </button>
+            {/if}
+          </span>
+        </div>
+        {#if estimate && usagePercent !== null}
+          <div class="w-full h-1.5 bg-surface-container-high rounded-full overflow-hidden">
+            <div
+              class="h-full bg-primary-container rounded-full transition-all duration-300"
+              style={`width: ${usagePercent}%`}
+            ></div>
+          </div>
           <span class="font-mono text-code-sm text-secondary">
-            {libraryStore.isPersisted ? 'Persistent' : 'Standard'}
+            {formatBytes(estimate.usage)} of {formatBytes(estimate.quota)} available to this site ({usagePercent}%)
           </span>
-        </div>
-        <div class="w-full h-1.5 bg-surface-container-high rounded-full overflow-hidden">
-          <div
-            class="h-full bg-primary-container rounded-full transition-all duration-300"
-            style={`width: ${usagePercent}%`}
-          ></div>
-        </div>
+        {/if}
       </div>
 
       <!-- Export All Prompts -->
@@ -233,7 +301,7 @@
           onclick={handleExportAll}
           class="text-label-md font-medium bg-surface-container-low hover:bg-surface-container text-on-surface px-3.5 py-2 rounded-lg flex items-center gap-2 self-start sm:self-auto transition-colors shadow-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed shrink-0"
         >
-          <span class="material-symbols-outlined text-[18px] text-primary" aria-hidden="true">download</span>
+          <Icon name="download" class="text-[18px] text-primary" />
           <span>{exporting ? 'Exporting...' : `Export All Prompts (${promptCount})`}</span>
         </button>
       </div>
@@ -253,7 +321,7 @@
             onclick={() => importInputEl?.click()}
             class="text-label-md font-medium bg-surface-container-low hover:bg-surface-container text-on-surface px-3.5 py-2 rounded-lg flex items-center gap-2 transition-colors shadow-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           >
-            <span class="material-symbols-outlined text-[18px] text-primary" aria-hidden="true">upload</span>
+            <Icon name="upload" class="text-[18px] text-primary" />
             <span>{importing ? 'Importing...' : 'Import JSON Archive'}</span>
           </button>
           <input
@@ -273,7 +341,7 @@
         <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
           <div class="flex flex-col gap-1 min-w-0">
             <div class="flex items-center gap-1.5">
-              <span class="material-symbols-outlined text-[18px] text-error" aria-hidden="true">warning</span>
+              <Icon name="warning" class="text-[18px] text-error" />
               <span class="text-label-md font-semibold text-on-error-container">Danger Zone · Delete All Prompts</span>
             </div>
             <p class="text-body-sm text-on-surface-variant m-0">
