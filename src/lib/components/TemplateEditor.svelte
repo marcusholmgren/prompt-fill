@@ -1,19 +1,18 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
-  import {
-    isSupportedTemplateFile,
-    type SyntaxMode,
-    type TemplateSegment,
-  } from '../promptEngine';
+  import { isSupportedTemplateFile, type SyntaxMode } from '../promptEngine';
+  import type { EditorSegment, TemplateError } from '../template';
 
   interface Props {
     template: string;
     syntaxMode: SyntaxMode;
-    segments: TemplateSegment[];
+    segments: EditorSegment[];
     variableCount: number;
     activeFileName: string | null;
+    syntaxError: TemplateError | null;
     onLoadFile: (content: string, fileName: string) => void;
     onClearFileBadge: () => void;
+    onSaveToLibrary: () => void;
   }
 
   let {
@@ -22,8 +21,10 @@
     segments,
     variableCount,
     activeFileName,
+    syntaxError,
     onLoadFile,
     onClearFileBadge,
+    onSaveToLibrary,
   }: Props = $props();
 
   let isDragging = $state(false);
@@ -35,7 +36,10 @@
 
   let lineNumbers = $derived.by(() => {
     const count = Math.max(1, template.split('\n').length);
-    return Array.from({ length: count }, (_, i) => String(i + 1).padStart(2, '0'));
+    return Array.from({ length: count }, (_, i) => ({
+      index: i + 1,
+      label: String(i + 1).padStart(2, '0'),
+    }));
   });
 
   onDestroy(() => {
@@ -144,7 +148,7 @@
   <!-- Header -->
   <div class="px-4 py-3 bg-surface-container-low flex items-center justify-between gap-2 select-none shrink-0 flex-wrap">
     <div class="flex items-center gap-2 min-w-0">
-      <span class="material-symbols-outlined text-[15px] text-on-surface-variant shrink-0">terminal</span>
+      <span class="material-symbols-outlined text-[15px] text-on-surface-variant shrink-0" aria-hidden="true">terminal</span>
       <h2 class="font-mono text-code-sm font-semibold tracking-wider text-secondary uppercase m-0 shrink-0">
         Prompt Template
       </h2>
@@ -166,7 +170,16 @@
         </span>
       {/if}
     </div>
-    <div class="flex items-center gap-2 shrink-0">
+    <div class="flex items-center gap-1.5 shrink-0 flex-wrap">
+      <button
+        type="button"
+        onclick={onSaveToLibrary}
+        class="inline-flex items-center gap-1 text-label-sm font-medium text-primary bg-primary-fixed/60 hover:bg-primary-fixed px-2.5 py-1 rounded-md transition-colors cursor-pointer"
+        title="Save current template to Prompt Library"
+      >
+        <span class="material-symbols-outlined text-[15px]" aria-hidden="true">bookmark_add</span>
+        <span>Save to Library</span>
+      </button>
       <button
         type="button"
         onclick={() => fileInputEl?.click()}
@@ -222,6 +235,18 @@
     </div>
   {/if}
 
+  {#if syntaxError}
+    <div
+      role="alert"
+      class="mx-4 mt-3 px-3 py-2 rounded-lg bg-error-container text-on-error-container text-body-sm flex items-center gap-2 shrink-0"
+    >
+      <span class="material-symbols-outlined text-[16px] shrink-0" aria-hidden="true">error</span>
+      <span class="font-mono text-code-sm">
+        <strong>Line {syntaxError.line}:</strong> {syntaxError.message}
+      </span>
+    </div>
+  {/if}
+
   <!-- Editor Workspace Canvas -->
   <div class="p-4 flex-1 overflow-y-auto bg-surface-container-lowest">
     <div class="flex items-start gap-3 min-h-full">
@@ -231,8 +256,10 @@
         style="line-height: 1.5rem;"
         aria-hidden="true"
       >
-        {#each lineNumbers as num (num)}
-          <span>{num}</span>
+        {#each lineNumbers as item (item.index)}
+          <span class={syntaxError?.line === item.index ? 'text-error font-semibold' : ''}>
+            {item.label}
+          </span>
         {/each}
       </div>
 
@@ -241,7 +268,7 @@
         <pre
           aria-hidden="true"
           class="template-editor-layer m-0 p-0 text-on-surface pointer-events-none select-none min-h-[8rem]"
-        >{#each segments as seg}{#if seg.type === 'variable'}<span class="template-token-highlight">{seg.raw}</span>{:else}{seg.raw}{/if}{/each}{#if template.endsWith('\n') || template.length === 0}{' '}{/if}</pre>
+        >{#each segments as seg}{#if seg.type === 'variable'}<span class="template-token-highlight">{seg.raw}</span>{:else if seg.type === 'tag'}<span class="template-tag-highlight">{seg.raw}</span>{:else}{seg.raw}{/if}{/each}{#if template.endsWith('\n') || template.length === 0}{' '}{/if}</pre>
 
         <textarea
           bind:value={template}
@@ -276,7 +303,7 @@
   <div class="px-4 py-2 bg-surface-container-low flex items-center justify-between text-on-surface-variant font-mono text-code-sm shrink-0">
     <div class="flex items-center gap-2.5 flex-wrap">
       <span class="flex items-center gap-1.5">
-        <span class="w-1.5 h-1.5 rounded-full bg-primary-container"></span>
+        <span class="w-1.5 h-1.5 rounded-full {syntaxError ? 'bg-error' : 'bg-primary-container'}"></span>
         <span>{variableCount} {variableCount === 1 ? 'variable' : 'variables'} detected</span>
       </span>
       <span class="text-outline-variant">·</span>

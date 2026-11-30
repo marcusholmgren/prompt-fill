@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { isMultilineVariable } from '../promptEngine';
+  import { isMultilineVariable } from '../template';
 
   interface Props {
     variables: string[];
@@ -32,7 +32,7 @@
   <!-- Header -->
   <div class="px-4 py-3 bg-surface-container-low flex items-center justify-between select-none shrink-0">
     <div class="flex items-center gap-2">
-      <span class="material-symbols-outlined text-[16px] text-on-surface-variant">tune</span>
+      <span class="material-symbols-outlined text-[16px] text-on-surface-variant" aria-hidden="true">tune</span>
       <h2 class="font-mono text-code-sm font-semibold tracking-wider text-secondary uppercase m-0">
         Variables
       </h2>
@@ -69,7 +69,7 @@
   >
     {#if variables.length === 0}
       <div class="h-full flex flex-col items-center justify-center text-center py-8 text-secondary">
-        <span class="material-symbols-outlined text-[28px] text-outline-variant mb-2">
+        <span class="material-symbols-outlined text-[28px] text-outline-variant mb-2" aria-hidden="true">
           data_object
         </span>
         <p class="text-body-sm font-medium text-on-surface-variant">No variables detected</p>

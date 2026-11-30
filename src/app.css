@@ -52,6 +52,14 @@
   --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
+  --text-headline-lg: 1.875rem;
+  --text-headline-lg--line-height: 2.375rem;
+  --text-headline-lg--letter-spacing: -0.02em;
+
+  --text-headline-md: 1.25rem;
+  --text-headline-md--line-height: 1.75rem;
+  --text-headline-md--letter-spacing: -0.015em;
+
   --text-headline-sm: 1rem;
   --text-headline-sm--line-height: 1.5rem;
   --text-headline-sm--letter-spacing: -0.01em;
@@ -124,4 +132,22 @@
   border-radius: 3px;
   box-shadow: 0 0 0 2px #e2dfff;
   font-weight: 600;
+}
+
+.template-tag-highlight {
+  background-color: #ffdcc3;
+  color: #703a00;
+  border-radius: 3px;
+  box-shadow: 0 0 0 2px #ffdcc3;
+  font-weight: 600;
+}
+
+/* Native modal dialog scroll containment (modern-web-guidance) */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
 }

@@ -11,6 +11,7 @@ export interface PersistedState {
   syntaxMode: SyntaxMode;
   values: Record<string, string>;
   activeFileName?: string | null;
+  includeMarkdownMetadata?: boolean;
 }
 
 export const STORAGE_KEY = 'promptfill_workspace_v1';
@@ -160,6 +161,10 @@ export function loadPersistedState(): PersistedState {
         typeof parsed.activeFileName === 'string' && parsed.activeFileName.length > 0
           ? parsed.activeFileName
           : null,
+      includeMarkdownMetadata:
+        typeof parsed.includeMarkdownMetadata === 'boolean'
+          ? parsed.includeMarkdownMetadata
+          : true,
     };
   } catch {
     return {
@@ -167,6 +172,7 @@ export function loadPersistedState(): PersistedState {
       syntaxMode: DEFAULT_SYNTAX_MODE,
       values: { ...DEFAULT_VALUES },
       activeFileName: null,
+      includeMarkdownMetadata: true,
     };
   }
 }
