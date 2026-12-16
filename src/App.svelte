@@ -8,6 +8,7 @@
   import PromptLibrary from './lib/components/PromptLibrary.svelte';
   import SettingsView from './lib/components/SettingsView.svelte';
   import PromptFormModal from './lib/components/PromptFormModal.svelte';
+  import SyntaxGuideDrawer from './lib/components/SyntaxGuideDrawer.svelte';
   import ToastContainer from './lib/components/ToastContainer.svelte';
   import type { PromptRecord } from './lib/db';
   import {
@@ -45,6 +46,7 @@
   let mobileNavOpen = $state(false);
 
   let saveFromWorkspaceOpen = $state(false);
+  let syntaxGuideOpen = $state(false);
 
   let copied = $state(false);
   let copyTimer: ReturnType<typeof setTimeout> | undefined;
@@ -288,6 +290,15 @@
     toastStore.push(`Saved "${data.title}" to Prompt Library.`, 'success');
   }
 
+  function handleInsertStarterSnippet(snippetTemplate: string, mode: SyntaxMode) {
+    template = snippetTemplate;
+    syntaxMode = mode;
+    activeFileName = null;
+    previousValuesSnapshot = null;
+    if (undoTimer) clearTimeout(undoTimer);
+    activeSection = 'workspace';
+  }
+
   function restoreDefaultSample() {
     template = DEFAULT_TEMPLATE;
     syntaxMode = DEFAULT_SYNTAX_MODE;
@@ -302,6 +313,7 @@
 <Header
   {syntaxMode}
   onSyntaxChange={(mode) => (syntaxMode = mode)}
+  onOpenSyntaxGuide={() => (syntaxGuideOpen = true)}
   onClearAll={handleClearValues}
   onUndoClear={handleUndoClear}
   canUndoClear={previousValuesSnapshot !== null}
@@ -427,6 +439,12 @@
   initialSyntaxMode={syntaxMode}
   onSave={handleSaveWorkspaceToLibrary}
   onCancel={() => (saveFromWorkspaceOpen = false)}
+/>
+
+<SyntaxGuideDrawer
+  open={syntaxGuideOpen}
+  onClose={() => (syntaxGuideOpen = false)}
+  onInsertSnippet={handleInsertStarterSnippet}
 />
 
 <ToastContainer />
