@@ -1,7 +1,7 @@
 <script lang="ts">
   import Icon from './Icon.svelte';
   import { onDestroy } from 'svelte';
-  import { isSupportedTemplateFile, type SyntaxMode } from '../promptEngine';
+  import { isSupportedTemplateFile, type SyntaxMode } from '../workspaceState';
   import type { EditorSegment, TemplateError } from '../template';
 
   interface Props {
@@ -119,7 +119,13 @@
     e.preventDefault();
     dragCounter = 0;
     isDragging = false;
-    const file = e.dataTransfer?.files?.[0];
+    const files = e.dataTransfer?.files;
+    if (files && files.length > 1) {
+      fileError = 'Drop one template file at a time.';
+      scheduleErrorDismiss();
+      return;
+    }
+    const file = files?.[0];
     if (file) {
       await processFile(file);
     }
@@ -316,7 +322,7 @@
       <span class="text-outline-variant">·</span>
       <span>UTF-8</span>
       <span class="text-outline-variant">·</span>
-      <span>{syntaxMode === 'jinja2' ? 'Jinja2 syntax' : 'Python f-string'}</span>
+      <span>{syntaxMode === 'jinja2' ? 'Jinja2 syntax' : 'Python {var} syntax'}</span>
     </div>
     {#if saveFailed}
       <span class="text-error font-semibold flex items-center gap-1" role="status">

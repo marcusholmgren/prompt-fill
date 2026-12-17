@@ -1,4 +1,4 @@
-import { DEFAULT_TEMPLATE } from './promptEngine';
+import { DEFAULT_TEMPLATE } from './workspaceState';
 import { detectSyntaxMode, type SyntaxMode } from './template';
 
 export const DB_NAME = 'promptfill';

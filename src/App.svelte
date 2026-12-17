@@ -21,7 +21,7 @@
     savePersistedState,
     type PersistedState,
     type SyntaxMode,
-  } from './lib/promptEngine';
+  } from './lib/workspaceState';
   import {
     collectMissing,
     compileTemplate,
@@ -113,9 +113,11 @@
     saveTimer = undefined;
     if (!pendingSave) return;
     const snapshot = pendingSave;
-    const ok = savePersistedState(snapshot);
     pendingSave = null;
-    if (ok) lastPersistedJson = JSON.stringify(snapshot);
+    const json = JSON.stringify(snapshot);
+    if (json === lastPersistedJson && !saveFailed) return;
+    const ok = savePersistedState(snapshot);
+    if (ok) lastPersistedJson = json;
     if (!ok && !saveFailed) {
       toastStore.push(
         'Workspace changes could not be saved: browser storage is full or blocked. Copy your template somewhere safe.',
@@ -128,21 +130,29 @@
     saveFailed = !ok;
   }
 
+  // Skip the save effect's next run: on mount (state was just loaded) and after
+  // adopting another tab's state, neither of which should be written back.
+  let skipNextSave = true;
+
   // Persist workspace state to localStorage, debounced so large templates are not
-  // re-serialized on every keystroke.
+  // re-serialized on every keystroke (flushSave serializes once and skips no-ops).
   $effect(() => {
-    const next = currentState();
-    if (saveTimer) clearTimeout(saveTimer);
-    if (JSON.stringify(next) === lastPersistedJson && !saveFailed) {
-      pendingSave = null;
+    const next = currentState(); // read first so every field stays tracked
+    if (skipNextSave) {
+      skipNextSave = false;
       return;
     }
+    if (saveTimer) clearTimeout(saveTimer);
     pendingSave = next;
     saveTimer = setTimeout(flushSave, SAVE_DEBOUNCE_MS);
   });
 
   function applyRemoteState(next: PersistedState) {
-    lastPersistedJson = JSON.stringify(next);
+    const json = JSON.stringify(next);
+    // Only an actual change re-runs the save effect; arming the skip without one
+    // would swallow the user's next edit.
+    if (json !== JSON.stringify(currentState())) skipNextSave = true;
+    lastPersistedJson = json;
     template = next.template;
     syntaxMode = next.syntaxMode;
     values = next.values;
@@ -191,13 +201,58 @@
     if (undoTimer) clearTimeout(undoTimer);
   }
 
+  interface WorkspaceSnapshot {
+    template: string;
+    syntaxMode: SyntaxMode;
+    values: Record<string, string>;
+    activeFileName: string | null;
+  }
+
+  const REPLACE_UNDO_MS = 10000;
+
+  /**
+   * The one way to swap the workspace template (file load, library prompt, example
+   * snippet, default sample). Values for variables the new template does not use are
+   * dropped unless given explicitly, and an Undo toast restores the previous template,
+   * mode, values and file name, so no replacement silently destroys work.
+   */
+  function replaceTemplate(next: Omit<WorkspaceSnapshot, 'values'> & { values?: Record<string, string> }, message: string) {
+    const before: WorkspaceSnapshot = { template, syntaxMode, values: { ...values }, activeFileName };
+    values = next.values ? { ...next.values } : valuesForTemplate(next.template, next.syntaxMode);
+    template = next.template;
+    syntaxMode = next.syntaxMode;
+    activeFileName = next.activeFileName;
+    resetUndo();
+    activeSection = 'workspace';
+
+    const lostWork = before.template.trim().length > 0 && before.template !== next.template;
+    if (!lostWork) {
+      toastStore.push(message, 'info');
+      return;
+    }
+    const replacedTemplate = template;
+    const replacedMode = syntaxMode;
+    toastStore.push(message, 'info', REPLACE_UNDO_MS, {
+      label: 'Undo',
+      run: () => {
+        // Never throw away edits made after the replacement
+        if (template !== replacedTemplate || syntaxMode !== replacedMode) {
+          toastStore.push('The template was edited after it was replaced, so the previous one was not restored.', 'warning');
+          return;
+        }
+        template = before.template;
+        syntaxMode = before.syntaxMode;
+        values = before.values;
+        activeFileName = before.activeFileName;
+        resetUndo();
+        activeSection = 'workspace';
+      },
+    });
+  }
+
   function handleLoadTemplateFile(content: string, fileName: string) {
     const mode = detectSyntaxMode(content) ?? defaultSyntaxMode;
-    values = valuesForTemplate(content, mode);
-    template = content;
-    syntaxMode = mode;
-    activeFileName = fileName;
-    resetUndo();
+    replaceTemplate({ template: content, syntaxMode: mode, activeFileName: fileName }, `Loaded "${fileName}".`);
   }
 
   function handleUpdateValue(name: string, val: string) {
@@ -258,12 +313,22 @@
       return;
     }
     const text = compiledText;
+    const unresolved = missingCount;
+    const copiedOk = () => {
+      markCopied();
+      if (unresolved > 0) {
+        toastStore.push(
+          `Copied with ${unresolved} unresolved ${unresolved === 1 ? 'placeholder' : 'placeholders'} still in the text.`,
+          'warning'
+        );
+      }
+    };
     try {
       await navigator.clipboard.writeText(text);
-      markCopied();
+      copiedOk();
     } catch {
       if (legacyCopy(text)) {
-        markCopied();
+        copiedOk();
       } else {
         toastStore.push('Copy failed. Select the compiled output and copy it manually.', 'error');
       }
@@ -271,12 +336,10 @@
   }
 
   function handleOpenLibraryPrompt(prompt: PromptRecord) {
-    values = valuesForTemplate(prompt.body, prompt.syntaxMode);
-    template = prompt.body;
-    syntaxMode = prompt.syntaxMode;
-    activeFileName = prompt.title;
-    resetUndo();
-    activeSection = 'workspace';
+    replaceTemplate(
+      { template: prompt.body, syntaxMode: prompt.syntaxMode, activeFileName: prompt.title },
+      `Opened "${prompt.title}" in the workspace.`
+    );
   }
 
   async function handleSaveWorkspaceToLibrary(data: {
@@ -291,22 +354,14 @@
   }
 
   function handleInsertStarterSnippet(snippetTemplate: string, mode: SyntaxMode) {
-    template = snippetTemplate;
-    syntaxMode = mode;
-    activeFileName = null;
-    previousValuesSnapshot = null;
-    if (undoTimer) clearTimeout(undoTimer);
-    activeSection = 'workspace';
+    replaceTemplate({ template: snippetTemplate, syntaxMode: mode, activeFileName: null }, 'Inserted the example template.');
   }
 
   function restoreDefaultSample() {
-    template = DEFAULT_TEMPLATE;
-    syntaxMode = DEFAULT_SYNTAX_MODE;
-    values = { ...DEFAULT_VALUES };
-    activeFileName = null;
-    resetUndo();
-    activeSection = 'workspace';
-    toastStore.push('Restored default sample prompt.', 'info');
+    replaceTemplate(
+      { template: DEFAULT_TEMPLATE, syntaxMode: DEFAULT_SYNTAX_MODE, values: DEFAULT_VALUES, activeFileName: null },
+      'Restored default sample prompt.'
+    );
   }
 </script>
 
@@ -394,7 +449,7 @@
         onOpenInWorkspace={handleOpenLibraryPrompt}
         onSaveWorkspacePrompt={() => (saveFromWorkspaceOpen = true)}
       />
-    {:else if activeSection === 'settings'}
+    {:else}
       <SettingsView
         {defaultSyntaxMode}
         {includeMarkdownMetadata}
@@ -402,31 +457,6 @@
         onIncludeMarkdownMetadataChange={(enabled) => (includeMarkdownMetadata = enabled)}
         onRestoreDefaultSample={restoreDefaultSample}
       />
-    {:else}
-      <div class="p-6 max-w-2xl mx-auto">
-        <div class="bg-surface-container-lowest rounded-xl p-6 shadow-sm">
-          <h1 class="text-headline-sm font-semibold text-on-surface mb-2">History &amp; Diffs</h1>
-          <p class="text-body-md text-secondary mb-4">
-            Your workspace template and variable values are saved locally in <code class="font-mono bg-surface-container px-1.5 py-0.5 rounded">localStorage</code>, and your reusable prompt library is stored locally in <code class="font-mono bg-surface-container px-1.5 py-0.5 rounded">IndexedDB</code>.
-          </p>
-          <div class="flex items-center gap-3">
-            <button
-              type="button"
-              onclick={() => (activeSection = 'library')}
-              class="text-label-md font-medium bg-primary-container hover:bg-primary text-on-primary px-3.5 py-1.5 rounded-lg transition-colors cursor-pointer"
-            >
-              Open Prompt Library
-            </button>
-            <button
-              type="button"
-              onclick={() => (activeSection = 'workspace')}
-              class="text-label-md font-medium text-secondary hover:text-on-surface px-3 py-1.5 rounded-lg transition-colors cursor-pointer"
-            >
-              Back to Workspace
-            </button>
-          </div>
-        </div>
-      </div>
     {/if}
   </main>
 </div>

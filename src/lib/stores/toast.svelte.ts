@@ -1,18 +1,25 @@
 export type ToastTone = 'info' | 'success' | 'warning' | 'error';
 
+export interface ToastAction {
+  label: string;
+  run: () => void;
+}
+
 export interface ToastItem {
   id: string;
   message: string;
   tone: ToastTone;
+  /** Optional button, e.g. Undo. Clicking it runs the action and dismisses the toast. */
+  action?: ToastAction;
 }
 
 class ToastStore {
   items = $state<ToastItem[]>([]);
   lastAnnouncement = $state('');
 
-  push(message: string, tone: ToastTone = 'info', durationMs = 4500): string {
+  push(message: string, tone: ToastTone = 'info', durationMs = 4500, action?: ToastAction): string {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    this.items = [...this.items, { id, message, tone }];
+    this.items = [...this.items, { id, message, tone, action }];
     this.announce(message);
 
     if (durationMs > 0) {
