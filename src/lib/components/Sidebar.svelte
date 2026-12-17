@@ -1,6 +1,6 @@
 <script lang="ts">
   import Icon, { type IconName } from './Icon.svelte';
-  export type NavSection = 'workspace' | 'library' | 'history' | 'settings';
+  export type NavSection = 'workspace' | 'library' | 'settings';
 
   interface Props {
     activeSection: NavSection;
@@ -14,7 +14,6 @@
   const navItems: Array<{ id: NavSection; label: string; icon: IconName }> = [
     { id: 'workspace', label: 'Prompt Workspace', icon: 'edit_note' },
     { id: 'library', label: 'Prompt Library', icon: 'dataset' },
-    { id: 'history', label: 'History & Diffs', icon: 'history' },
     { id: 'settings', label: 'Settings', icon: 'settings' },
   ];
 </script>

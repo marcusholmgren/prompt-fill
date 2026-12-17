@@ -1,6 +1,7 @@
 <script lang="ts">
   import Icon from './Icon.svelte';
-  import type { SyntaxMode } from '../promptEngine';
+  import type { SyntaxMode } from '../template';
+  import { version } from '../../../package.json';
 
   interface Props {
     syntaxMode: SyntaxMode;
@@ -58,7 +59,7 @@
       </div>
       <span class="font-semibold text-headline-sm text-on-surface tracking-tight hidden sm:inline">PromptFill</span>
       <span class="font-mono text-code-sm bg-surface-container text-on-surface-variant px-2 py-0.5 rounded-full hidden xl:inline">
-        v1.0
+        v{version}
       </span>
     </div>
   </div>
@@ -98,7 +99,7 @@
       type="button"
       onclick={onOpenSyntaxGuide}
       aria-label="Syntax Guide"
-      class="text-label-md font-medium text-on-surface-variant hover:text-[#4F46E5] bg-[#FFFFFF] hover:bg-surface-container-low border border-[#E5E7EB] px-2 sm:px-2.5 py-1.5 rounded-lg inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+      class="text-label-md font-medium text-on-surface-variant hover:text-primary-container bg-surface-container-lowest hover:bg-surface-container-low border border-outline-variant/40 px-2 sm:px-2.5 py-1.5 rounded-lg inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
       title="Open Syntax Cheat Sheet"
     >
       <Icon name="help" class="text-[16px]" />
@@ -138,12 +139,5 @@
       <span class="xl:hidden">{copied ? 'Copied!' : 'Copy'}</span>
     </button>
 
-    <div
-      class="w-8 h-8 rounded-full bg-primary hidden lg:flex items-center justify-center shrink-0"
-      title="Local Workspace"
-      aria-hidden="true"
-    >
-      <Icon name="person" class="text-on-primary text-[18px]" />
-    </div>
   </div>
 </header>

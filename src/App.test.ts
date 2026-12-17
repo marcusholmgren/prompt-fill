@@ -1,9 +1,9 @@
 import 'fake-indexeddb/auto';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync } from 'svelte';
 import App from './App.svelte';
-import { STORAGE_KEY } from './lib/promptEngine';
+import { STORAGE_KEY } from './lib/workspaceState';
 
 function seedWorkspace(state: Record<string, unknown>) {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
@@ -95,6 +95,47 @@ describe('App', () => {
       expect(screen.queryByLabelText(/^old/)).not.toBeInTheDocument();
       const notifications = screen.getByRole('region', { name: /notifications/i });
       expect(within(notifications).getByText(/loaded "review\.md"/i)).toBeInTheDocument();
+    });
+  });
+
+  describe('saving, copying and dropping', () => {
+    const editor = () => screen.getByLabelText(/prompt template editor/i) as HTMLTextAreaElement;
+    const saved = () => JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}');
+    const afterDebounce = () => new Promise((resolve) => setTimeout(resolve, 400));
+
+    it('saves edits made after adopting another tab\'s workspace', async () => {
+      seedWorkspace({ template: 'Original', syntaxMode: 'jinja2', values: {} });
+      render(App);
+
+      const remote = JSON.stringify({ template: 'From other tab', syntaxMode: 'jinja2', values: {} });
+      window.dispatchEvent(new StorageEvent('storage', { key: STORAGE_KEY, newValue: remote }));
+      flushSync();
+      await fireEvent.input(editor(), { target: { value: 'Typed here' } });
+      await afterDebounce();
+      expect(saved().template).toBe('Typed here');
+    });
+
+    it('warns when the copied prompt still has unresolved placeholders', async () => {
+      seedWorkspace({ template: 'Hi {{ name }}', syntaxMode: 'jinja2', values: {} });
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+      render(App);
+
+      await fireEvent.click(screen.getAllByRole('button', { name: /copy/i })[0]);
+      await waitFor(() => expect(writeText).toHaveBeenCalledWith('Hi {{ name }}'));
+      const notifications = screen.getByRole('region', { name: /notifications/i });
+      expect(within(notifications).getByText(/copied with 1 unresolved placeholder/i)).toBeInTheDocument();
+    });
+
+    it('refuses a drop of several files instead of silently loading the first', async () => {
+      seedWorkspace({ template: 'Keep me', syntaxMode: 'jinja2', values: {} });
+      render(App);
+
+      const files = [new File(['a'], 'a.md'), new File(['b'], 'b.md')];
+      const section = screen.getByRole('region', { name: /prompt template/i });
+      await fireEvent.drop(section, { dataTransfer: { files, types: ['Files'] } });
+      expect(screen.getByText(/drop one template file at a time/i)).toBeInTheDocument();
+      expect(editor().value).toBe('Keep me');
     });
   });
 });

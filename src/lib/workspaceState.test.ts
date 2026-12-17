@@ -5,9 +5,9 @@ import {
   sanitizeValues,
   savePersistedState,
   STORAGE_KEY,
-} from './promptEngine';
+} from './workspaceState';
 
-describe('promptEngine persisted state', () => {
+describe('workspace persisted state', () => {
   afterEach(() => {
     vi.restoreAllMocks();
     localStorage.clear();

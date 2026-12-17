@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import Icon from './Icon.svelte';
   import { MAX_TITLE_LENGTH, normalizeTags, validatePromptInput, type PromptRecord } from '../db';
   import { compileTemplate, detectSyntaxMode, type SyntaxMode } from '../template';
@@ -61,27 +62,39 @@
     body.trim().length > 0 ? compileTemplate(body, detectedMode) : null
   );
 
+  function resetForm() {
+    if (mode === 'edit' && initialPrompt) {
+      title = initialPrompt.title;
+      tagsText = initialPrompt.tags.join(', ');
+      body = initialPrompt.body;
+      chosenMode = initialPrompt.syntaxMode;
+    } else {
+      title = initialTitle;
+      tagsText = '';
+      body = initialBody;
+      chosenMode = initialSyntaxMode;
+    }
+    validationError = null;
+    saving = false;
+  }
+
+  // Fill the form once per opening. The initial* props are read untracked: if they
+  // change while the dialog is open (e.g. another tab updates the workspace), the
+  // user's in-progress edits must not be overwritten.
+  let wasOpen = false;
   $effect(() => {
     if (!dialogEl) return;
     if (open) {
-      if (mode === 'edit' && initialPrompt) {
-        title = initialPrompt.title;
-        tagsText = initialPrompt.tags.join(', ');
-        body = initialPrompt.body;
-        chosenMode = initialPrompt.syntaxMode;
-      } else {
-        title = initialTitle;
-        tagsText = '';
-        body = initialBody;
-        chosenMode = initialSyntaxMode;
+      if (!wasOpen) {
+        wasOpen = true;
+        untrack(resetForm);
       }
-      validationError = null;
-      saving = false;
       if (!dialogEl.open) {
         dialogEl.showModal();
       }
-    } else if (dialogEl.open) {
-      dialogEl.close();
+    } else {
+      wasOpen = false;
+      if (dialogEl.open) dialogEl.close();
     }
   });
 

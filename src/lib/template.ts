@@ -83,7 +83,9 @@ const SUPPORTED_FILTER_LIST = 'default, upper, lower, title, capitalize, trim, j
  */
 const JINJA_MARKER_REGEX =
   /\{%-?\s*(?:if|elif|else|endif|for|endfor|set|endset|macro|endmacro|block|endblock|extends|include|import|from|with|endwith|filter|endfilter|raw|endraw|call|endcall)\b|\{\{-?\s*[a-zA-Z_][a-zA-Z0-9_.]*\s*(?:\||\(|-?\}\})/;
-const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+// Lookups only read own properties (hasOwnProperty), so `constructor` or `prototype`
+// are ordinary variable names. `__proto__` stays blocked as defense in depth.
+const FORBIDDEN_KEYS = new Set(['__proto__']);
 const MULTILINE_NAME_REGEX = /(snippet|code|context|text|body|content|items|list|diff)/i;
 
 export function isMultilineVariable(name: string): boolean {
@@ -702,7 +704,9 @@ function renderAstToSegments(nodes: AstNode[], scope: TemplateValues, bound: Set
           type: isBound ? 'text' : 'filled',
           text,
           name: key,
-          multiline: !isBound && (isMultilineVariable(key) || text.includes('\n')),
+          // Lay out as a block only when the value spans lines, so the preview matches
+          // the copied text (a name like `text` alone must not break the sentence)
+          multiline: !isBound && text.includes('\n'),
         });
       } else if (defaulted || (isBound && node.path.length === 1)) {
         // `| default("")` on an empty value, or an empty loop item: renders as

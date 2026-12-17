@@ -271,4 +271,19 @@ describe('template.ts', () => {
       expect(elapsed).toBeLessThan(1000);
     });
   });
+
+  describe('names and preview layout', () => {
+    it('fills variables named like Object.prototype members', () => {
+      expect(renderTemplate('{constructor} {prototype}', { constructor: 'A', prototype: 'B' }, 'python')).toBe('A B');
+      expect(renderTemplate('{{ user.constructor }}', { user: { name: 'Ada' } })).toBe('{{ user.constructor }}');
+    });
+
+    it('lays out a filled value as a block only when it spans lines', () => {
+      const result = compileTemplate('Review the {{ text }} now');
+      if (!result.ok) throw new Error('expected ok');
+      const filled = (value: string) => renderCompiledSegments(result, { text: value }).find((s) => s.type === 'filled');
+      expect(filled('short phrase')?.multiline).toBe(false);
+      expect(filled('line 1\nline 2')?.multiline).toBe(true);
+    });
+  });
 });

@@ -16,13 +16,11 @@
   import i_error from '@material-symbols/svg-400/outlined/error.svg?raw';
   import i_folder_open from '@material-symbols/svg-400/outlined/folder_open.svg?raw';
   import i_help from '@material-symbols/svg-400/outlined/help.svg?raw';
-  import i_history from '@material-symbols/svg-400/outlined/history.svg?raw';
   import i_info from '@material-symbols/svg-400/outlined/info.svg?raw';
   import i_library_books from '@material-symbols/svg-400/outlined/library_books.svg?raw';
   import i_menu from '@material-symbols/svg-400/outlined/menu.svg?raw';
   import i_open_in_new from '@material-symbols/svg-400/outlined/open_in_new.svg?raw';
   import i_pause_circle from '@material-symbols/svg-400/outlined/pause_circle.svg?raw';
-  import i_person from '@material-symbols/svg-400/outlined/person.svg?raw';
   import i_preview from '@material-symbols/svg-400/outlined/preview.svg?raw';
   import i_search from '@material-symbols/svg-400/outlined/search.svg?raw';
   import i_search_off from '@material-symbols/svg-400/outlined/search_off.svg?raw';
@@ -52,13 +50,11 @@
     error: i_error,
     folder_open: i_folder_open,
     help: i_help,
-    history: i_history,
     info: i_info,
     library_books: i_library_books,
     menu: i_menu,
     open_in_new: i_open_in_new,
     pause_circle: i_pause_circle,
-    person: i_person,
     preview: i_preview,
     search: i_search,
     search_off: i_search_off,
