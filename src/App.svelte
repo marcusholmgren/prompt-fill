@@ -191,13 +191,58 @@
     if (undoTimer) clearTimeout(undoTimer);
   }
 
+  interface WorkspaceSnapshot {
+    template: string;
+    syntaxMode: SyntaxMode;
+    values: Record<string, string>;
+    activeFileName: string | null;
+  }
+
+  const REPLACE_UNDO_MS = 10000;
+
+  /**
+   * The one way to swap the workspace template (file load, library prompt, example
+   * snippet, default sample). Values for variables the new template does not use are
+   * dropped unless given explicitly, and an Undo toast restores the previous template,
+   * mode, values and file name, so no replacement silently destroys work.
+   */
+  function replaceTemplate(next: Omit<WorkspaceSnapshot, 'values'> & { values?: Record<string, string> }, message: string) {
+    const before: WorkspaceSnapshot = { template, syntaxMode, values: { ...values }, activeFileName };
+    values = next.values ? { ...next.values } : valuesForTemplate(next.template, next.syntaxMode);
+    template = next.template;
+    syntaxMode = next.syntaxMode;
+    activeFileName = next.activeFileName;
+    resetUndo();
+    activeSection = 'workspace';
+
+    const lostWork = before.template.trim().length > 0 && before.template !== next.template;
+    if (!lostWork) {
+      toastStore.push(message, 'info');
+      return;
+    }
+    const replacedTemplate = template;
+    const replacedMode = syntaxMode;
+    toastStore.push(message, 'info', REPLACE_UNDO_MS, {
+      label: 'Undo',
+      run: () => {
+        // Never throw away edits made after the replacement
+        if (template !== replacedTemplate || syntaxMode !== replacedMode) {
+          toastStore.push('The template was edited after it was replaced, so the previous one was not restored.', 'warning');
+          return;
+        }
+        template = before.template;
+        syntaxMode = before.syntaxMode;
+        values = before.values;
+        activeFileName = before.activeFileName;
+        resetUndo();
+        activeSection = 'workspace';
+      },
+    });
+  }
+
   function handleLoadTemplateFile(content: string, fileName: string) {
     const mode = detectSyntaxMode(content) ?? defaultSyntaxMode;
-    values = valuesForTemplate(content, mode);
-    template = content;
-    syntaxMode = mode;
-    activeFileName = fileName;
-    resetUndo();
+    replaceTemplate({ template: content, syntaxMode: mode, activeFileName: fileName }, `Loaded "${fileName}".`);
   }
 
   function handleUpdateValue(name: string, val: string) {
@@ -271,12 +316,10 @@
   }
 
   function handleOpenLibraryPrompt(prompt: PromptRecord) {
-    values = valuesForTemplate(prompt.body, prompt.syntaxMode);
-    template = prompt.body;
-    syntaxMode = prompt.syntaxMode;
-    activeFileName = prompt.title;
-    resetUndo();
-    activeSection = 'workspace';
+    replaceTemplate(
+      { template: prompt.body, syntaxMode: prompt.syntaxMode, activeFileName: prompt.title },
+      `Opened "${prompt.title}" in the workspace.`
+    );
   }
 
   async function handleSaveWorkspaceToLibrary(data: {
@@ -291,22 +334,14 @@
   }
 
   function handleInsertStarterSnippet(snippetTemplate: string, mode: SyntaxMode) {
-    template = snippetTemplate;
-    syntaxMode = mode;
-    activeFileName = null;
-    previousValuesSnapshot = null;
-    if (undoTimer) clearTimeout(undoTimer);
-    activeSection = 'workspace';
+    replaceTemplate({ template: snippetTemplate, syntaxMode: mode, activeFileName: null }, 'Inserted the example template.');
   }
 
   function restoreDefaultSample() {
-    template = DEFAULT_TEMPLATE;
-    syntaxMode = DEFAULT_SYNTAX_MODE;
-    values = { ...DEFAULT_VALUES };
-    activeFileName = null;
-    resetUndo();
-    activeSection = 'workspace';
-    toastStore.push('Restored default sample prompt.', 'info');
+    replaceTemplate(
+      { template: DEFAULT_TEMPLATE, syntaxMode: DEFAULT_SYNTAX_MODE, values: DEFAULT_VALUES, activeFileName: null },
+      'Restored default sample prompt.'
+    );
   }
 </script>
 

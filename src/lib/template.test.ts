@@ -194,4 +194,81 @@ describe('template.ts', () => {
       expect(detectSyntaxMode('Plain text with {"json": true}')).toBeNull();
     });
   });
+
+  describe('detectSyntaxMode with Jinja2 the parser cannot compile', () => {
+    it('keeps a Jinja2 file in Jinja2 mode even when a stray {x} compiles as Python', () => {
+      expect(detectSyntaxMode('{{ name | wordcount }} costs ${price}')).toBe('jinja2');
+      expect(detectSyntaxMode('{% macro row() %}x{% endmacro %} in {lang}')).toBe('jinja2');
+    });
+  });
+
+  describe('filters', () => {
+    it('applies allowlisted filters in order', () => {
+      expect(renderTemplate('{{ name | trim | title }}!', { name: '  ann lee ' })).toBe('Ann Lee!');
+      expect(renderTemplate('{{ name|upper }}', { name: 'ann' })).toBe('ANN');
+    });
+
+    it('fills blank values with default and renders default("") as nothing', () => {
+      expect(renderTemplate('[{{ x | default("n/a") }}]', { x: '' })).toBe('[n/a]');
+      const result = compileTemplate('[{{ x | d("") }}]');
+      if (!result.ok) throw new Error('expected ok');
+      const segments = renderCompiledSegments(result, {});
+      expect(segments.map((s) => s.text).join('')).toBe('[]');
+      expect(collectMissing(segments)).toEqual([]);
+    });
+
+    it('keeps a blank value missing when no default is given', () => {
+      expect(renderTemplate('[{{ x | upper }}]', {})).toBe('[{{ x | upper }}]');
+    });
+
+    it('joins list input and offers a list field for joined variables', () => {
+      expect(renderTemplate('{{ tags | join(", ") }}', { tags: 'a\nb\nc' })).toBe('a, b, c');
+      const result = compileTemplate('{{ tags | join(", ") }}');
+      expect(result.ok && result.variableRoles).toEqual({ tags: 'iterable' });
+    });
+
+    it('names unsupported filters in the error', () => {
+      const result = compileTemplate('{{ x | wordcount }}');
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.error.message).toMatch(/Filter "wordcount" is not supported/);
+    });
+  });
+
+  describe('elif and whitespace control', () => {
+    it('picks the first true branch of an if/elif/else chain', () => {
+      const tpl = '{% if a %}A{% elif b %}B{% elif not c %}C{% else %}D{% endif %}';
+      expect(renderTemplate(tpl, { a: 'y', b: 'y' })).toBe('A');
+      expect(renderTemplate(tpl, { b: 'y' })).toBe('B');
+      expect(renderTemplate(tpl, {})).toBe('C');
+      expect(renderTemplate(tpl, { c: 'y' })).toBe('D');
+      expect(detectVariables('{% if a %}{{ x }}{% elif b %}{{ y }}{% endif %}')).toEqual(['a', 'x', 'b', 'y']);
+    });
+
+    it('rejects a stray elif and an unclosed chain', () => {
+      expect(compileTemplate('{% elif b %}').ok).toBe(false);
+      const result = compileTemplate('{% if a %}A{% elif b %}B');
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.error.message).toMatch(/missing "{% endif %}"/);
+    });
+
+    it('strips whitespace next to - markers like Jinja2', () => {
+      expect(renderTemplate('A\n  {%- if x -%}\n  yes\n  {%- endif %}\nB', { x: '1' })).toBe('Ayes\nB');
+      expect(renderTemplate('A   {{- x -}}   B', { x: 'X' })).toBe('AXB');
+      expect(renderTemplate('A {#- note -#} B', {})).toBe('AB');
+    });
+  });
+
+  describe('large templates', () => {
+    it('reports error positions deep in a long template, in linear time', () => {
+      const lines = Array.from({ length: 20000 }, (_, i) => `line ${i} {{ v${i % 50} }}`);
+      lines[15000] = 'broken {{ here';
+      const started = performance.now();
+      const result = compileTemplate(lines.join('\n'));
+      const elapsed = performance.now() - started;
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.error).toMatchObject({ line: 15001, column: 8 });
+      // Was ~14 s when every node rescanned the source; generous bound for slow CI
+      expect(elapsed).toBeLessThan(1000);
+    });
+  });
 });

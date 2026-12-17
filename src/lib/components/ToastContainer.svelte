@@ -48,14 +48,29 @@
         <Icon name={toneIcon(item.tone)} class="text-[18px] shrink-0 mt-0.5" />
         <span class="leading-snug break-words">{item.message}</span>
       </div>
-      <button
-        type="button"
-        onclick={() => toastStore.dismiss(item.id)}
-        aria-label="Dismiss notification"
-        class="p-0.5 rounded hover:bg-on-surface/10 shrink-0 cursor-pointer"
-      >
-        <Icon name="close" class="text-[16px]" />
-      </button>
+      <div class="flex items-center gap-1 shrink-0">
+        {#if item.action}
+          {@const action = item.action}
+          <button
+            type="button"
+            onclick={() => {
+              toastStore.dismiss(item.id);
+              action.run();
+            }}
+            class="text-label-md font-semibold text-primary hover:bg-primary/10 px-2 py-0.5 rounded cursor-pointer"
+          >
+            {action.label}
+          </button>
+        {/if}
+        <button
+          type="button"
+          onclick={() => toastStore.dismiss(item.id)}
+          aria-label="Dismiss notification"
+          class="p-0.5 rounded hover:bg-on-surface/10 cursor-pointer"
+        >
+          <Icon name="close" class="text-[16px]" />
+        </button>
+      </div>
     </div>
   {/each}
 </div>

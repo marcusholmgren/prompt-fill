@@ -196,6 +196,15 @@
                   </td>
                 </tr>
                 <tr>
+                  <th scope="row" class="px-3.5 py-2.5 font-medium text-secondary align-top">Also supported</th>
+                  <td class="px-3.5 py-2.5 border-l border-[#E5E7EB] text-on-surface-variant align-top">
+                    Escaped braces <code class="font-mono text-code-sm bg-surface-container-low px-1 rounded">{'{{'}</code> and <code class="font-mono text-code-sm bg-surface-container-low px-1 rounded">{'}}'}</code>. No format specs or attribute access.
+                  </td>
+                  <td class="px-3.5 py-2.5 border-l border-[#E5E7EB] text-on-surface-variant align-top">
+                    <code class="font-mono text-code-sm bg-surface-container-low px-1 rounded">{'{% if %}'}</code> / <code class="font-mono text-code-sm bg-surface-container-low px-1 rounded">elif</code> / <code class="font-mono text-code-sm bg-surface-container-low px-1 rounded">else</code>, <code class="font-mono text-code-sm bg-surface-container-low px-1 rounded">{'{% for %}'}</code>, whitespace control <code class="font-mono text-code-sm bg-surface-container-low px-1 rounded">{'{%- -%}'}</code>, and filters <code class="font-mono text-code-sm bg-surface-container-low px-1 rounded">default</code>, <code class="font-mono text-code-sm bg-surface-container-low px-1 rounded">upper</code>, <code class="font-mono text-code-sm bg-surface-container-low px-1 rounded">lower</code>, <code class="font-mono text-code-sm bg-surface-container-low px-1 rounded">title</code>, <code class="font-mono text-code-sm bg-surface-container-low px-1 rounded">capitalize</code>, <code class="font-mono text-code-sm bg-surface-container-low px-1 rounded">trim</code>, <code class="font-mono text-code-sm bg-surface-container-low px-1 rounded">join</code>.
+                  </td>
+                </tr>
+                <tr>
                   <th scope="row" class="px-3.5 py-2.5 font-medium text-secondary align-top">Best for</th>
                   <td class="px-3.5 py-2.5 border-l border-[#E5E7EB] text-on-surface-variant align-top">
                     Simple, prose-only prompts and quick one-off templates.
